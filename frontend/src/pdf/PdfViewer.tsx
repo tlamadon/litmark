@@ -43,6 +43,8 @@ import { api, type DocumentRecord } from '../api'
 import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
 import type { InkTool, Stroke } from './ink'
 import { InkLayer, type InkMode } from './InkLayer'
+import { Overview } from './Overview'
+import { thumbWidth } from './thumbs'
 import { useInk, type InkNews } from './useInk'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -187,6 +189,8 @@ export function PdfViewer(props: PdfViewerProps) {
   const [currentPage, setCurrentPage] = useState(1)
   const [pageInput, setPageInput] = useState('1')
   const [rendered, setRendered] = useState<Set<number>>(() => new Set())
+  // The overview: every page, small, laid over the paper to go to one of them.
+  const [overview, setOverview] = useState(false)
 
   // Whether the pen is out, what is in hand, and what each tool was last
   // dipped in. With the pen away the viewer is as it is without any of this.
@@ -607,6 +611,8 @@ export function PdfViewer(props: PdfViewerProps) {
 
   // Another paper is opened with the pen away, whatever it was on the last.
   useEffect(() => setInking(false), [props.document.document_id])
+  // And as itself, not as its overview.
+  useEffect(() => setOverview(false), [props.document.document_id])
 
   /** The copy is made from what is saved: save first what is not. */
   const downloadWithInk = (event: MouseEvent): void => {
@@ -721,13 +727,33 @@ export function PdfViewer(props: PdfViewerProps) {
             size={3}
           />
         </form>
-        <span class="muted">/ {total}</span>
+        <span class="muted pdf-total">/ {total}</span>
         <button
           type="button"
           onClick={() => go(currentPage + 1)}
           disabled={currentPage >= total}
         >
           ›
+        </button>
+        <button
+          type="button"
+          class={overview ? 'overview-toggle active' : 'overview-toggle'}
+          data-action="overview"
+          aria-pressed={overview}
+          disabled={!pdf || sizes.length === 0}
+          onClick={() => setOverview((on) => !on)}
+          title={overview ? 'Back to the page' : 'All the pages, small: find one and go to it'}
+          aria-label="All pages"
+        >
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <path
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+              d="M2.5 2.5h4.4v4.4H2.5zM9.1 2.5h4.4v4.4H9.1zM2.5 9.1h4.4v4.4H2.5zM9.1 9.1h4.4v4.4H9.1z"
+            />
+          </svg>
         </button>
         {(counts.current > 0 || counts.other > 0 || counts.uncited > 0) && (
           <span class="pdf-legend" aria-label="Highlight key">
@@ -923,6 +949,7 @@ export function PdfViewer(props: PdfViewerProps) {
       {error !== null && <p class="pdf-error">{error}</p>}
       {!pdf && !error && <p class="pdf-loading">Opening the PDF…</p>}
 
+      <div class="pdf-stage">
       <div class="pdf-scroll" ref={scroller}>
         {pdf &&
           sizes.map((size, index) => {
@@ -952,6 +979,25 @@ export function PdfViewer(props: PdfViewerProps) {
               />
             )
           })}
+      </div>
+      {overview && pdf && sizes.length > 0 && (
+        <Overview
+          pdf={pdf}
+          sizes={sizes}
+          width={thumbWidth(available ?? 0)}
+          current={currentPage}
+          marksByPage={marksByPage}
+          strokesByPage={strokesByPage}
+          onPick={(page) => {
+            setOverview(false)
+            if (page === currentPage) return
+            // A page chosen is a jump: where the reader was can be gone back to.
+            props.onJump?.()
+            go(page)
+          }}
+          onClose={() => setOverview(false)}
+        />
+      )}
       </div>
     </section>
   )

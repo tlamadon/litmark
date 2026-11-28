@@ -1577,6 +1577,12 @@ button.tag:hover {
   .pdf-bar .pdf-title {
     display: none;
   }
+
+  /* How many pages there are is only read too — and is seen at a glance in
+     the overview, whose button has the room instead. */
+  .pdf-controls .pdf-total {
+    display: none;
+  }
 }
 
 /* One line for the whole of it: the page is what the panel is for. */
@@ -1671,6 +1677,7 @@ button.tag:hover {
 
 .pdf-controls .fit.active,
 .pdf-controls .ink-toggle.active,
+.pdf-controls .overview-toggle.active,
 .ink-bar .tool.active {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -1678,6 +1685,7 @@ button.tag:hover {
 
 /* Buttons that are a drawing, not a letter: set like the download beside them. */
 .pdf-controls .ink-toggle,
+.pdf-controls .overview-toggle,
 .ink-bar .tool {
   display: grid;
   place-items: center;
@@ -1773,6 +1781,106 @@ button.tag:hover {
   gap: 0.7rem;
   scroll-padding-top: 0.7rem;
   background: color-mix(in srgb, var(--ink) 6%, var(--bg));
+}
+
+/* The pages, and the overview of them laid over the pages. */
+.pdf-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Every page, small, side by side: over the paper, which stays as it was
+   underneath. As many across as there is room for. */
+.pdf-overview {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--thumb));
+  justify-content: center;
+  align-content: start;
+  gap: var(--thumb-gap);
+  padding: var(--thumb-gap);
+  /* Clear of the bar afloat along the bottom, where there is one. */
+  padding-bottom: calc(var(--thumb-gap) + var(--bar-room, 0px));
+  background: color-mix(in srgb, var(--ink) 6%, var(--bg));
+}
+
+.pdf-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted-strong);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.pdf-thumb-page {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.pdf-thumb:hover .pdf-thumb-page,
+.pdf-thumb:focus-visible .pdf-thumb-page {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+/* The page being read. */
+.pdf-thumb.current .pdf-thumb-page {
+  box-shadow:
+    0 0 0 2.5px var(--accent),
+    0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.pdf-thumb.current .pdf-thumb-number {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.pdf-thumb-surface {
+  position: absolute;
+  inset: 0;
+}
+
+.pdf-thumb-surface canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* What is marked on the page, in the colours it has on the page itself. */
+.pdf-thumb-mark {
+  position: absolute;
+  mix-blend-mode: multiply;
+  background: var(--mark-uncited);
+}
+
+.pdf-thumb-mark.active {
+  background: var(--mark-active);
+}
+
+.pdf-thumb-mark.current-note {
+  background: var(--mark-current);
+}
+
+.pdf-thumb-mark.other-note {
+  background: var(--mark-other);
 }
 
 .pdf-page {
