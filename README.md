@@ -48,32 +48,41 @@ is a convenient view onto those files, not their owner.
 
 ## Install
 
+Nothing to install, with [uv](https://docs.astral.sh/uv/):
+
 ```bash
-python -m pip install litmark          # core reader and editor
-python -m pip install 'litmark[claude]'  # plus the agent adapter
+uvx 'litmark[claude]' serve ~/research --open
+```
+
+That fetches Litmark, makes a project of `~/research` if the folder is missing
+or empty, and opens it in the browser. Run the same command to open it again.
+The `claude` extra brings the agent; without it notes and PDFs still work, but
+summaries and chat do not. Add `mcp` (`'litmark[claude,mcp]'`) to [serve the
+project to other sessions](#a-memory-for-other-sessions-mcp).
+
+To keep it installed instead:
+
+```bash
+uv tool install 'litmark[claude]'      # or: pipx install 'litmark[claude]'
+python -m pip install litmark          # core reader and editor only
 ```
 
 Requires Python 3.11+. Tested on macOS and Linux. The published wheel contains
 the compiled browser assets — **you do not need Node, npm, or a second web
 server to run this application.**
 
-With `pipx` or `uv`:
-
-```bash
-pipx install litmark
-uv tool install litmark
-```
-
 ## Use
 
 ```bash
-litmark init ./my-research
 litmark serve ./my-research --open
 ```
 
 `serve` binds to `127.0.0.1`, prints the local URL, and serves exactly one
-project per process. Reopening an existing project needs no initialization, and
-`init` never overwrites existing material.
+project per process. A folder that is missing or empty becomes a new project,
+its text versioned with git when git is installed; one with other files in it
+is left alone. `litmark init ./my-research` creates a project without serving
+it, with more choices (`--git-remote`, a bucket for the papers), and never
+overwrites existing material.
 
 ### Reaching it through a proxy or port-forward
 
@@ -466,6 +475,10 @@ git tag v1.2.3 && git push origin main v1.2.3
 It is built by `.github/workflows/container.yml`, which runs the tests, then
 starts the image and checks that it works (`docker/smoke-test.sh`) before
 anything is pushed. To build it yourself instead: `docker build -t litmark .`
+
+The same tag publishes the wheel to [PyPI](https://pypi.org/project/litmark/),
+once the image has passed: the wheel is built with its browser assets, then
+started from alone, as `uvx` would, before it is uploaded.
 
 ```bash
 docker run -d --name litmark -p 127.0.0.1:8765:8765 -v litmark-data:/data \

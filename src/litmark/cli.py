@@ -92,7 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Settle a conflict with the remote by keeping one side.",
     )
 
-    serve = sub.add_parser("serve", help="Serve an existing project in the browser.")
+    serve = sub.add_parser(
+        "serve",
+        help="Serve a project in the browser, creating it if the directory is missing or empty.",
+    )
     serve.add_argument("path", type=Path, nargs="?", default=Path.cwd())
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     serve.add_argument(
@@ -336,6 +339,37 @@ def _run_jobs(services: object) -> None:
     asyncio.run(drain())
 
 
+def _create_if_new(path: Path) -> bool:
+    """Make a project of a directory that is missing or empty, so serving one
+    is a single command (`uvx litmark serve ~/research`).
+
+    A directory with anything in it is left alone: a project is never made
+    over someone's files, and `serve` says it is not a project. The text is
+    versioned with git when git is installed, as `litmark init --git` would.
+    """
+    import shutil
+
+    root = path.expanduser()
+    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        return False
+
+    from .gitsync import GitSync
+    from .storage import storage_settings, storage_toml
+
+    # A bucket named in the environment, as `init` would take it.
+    table = {key: str(value) for key, value in storage_settings({}).items()}
+    workspace = Workspace.initialize(
+        root, extra_settings=storage_toml(table) if table else ""
+    )
+    versioned = shutil.which("git") is not None
+    if versioned:
+        GitSync(workspace.root, workspace.settings(), papers_in_storage=bool(table)).init(None)
+    print(f"Created a new project at {workspace.root}")
+    if not versioned:
+        print("  git is not installed, so its text is not versioned")
+    return True
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -344,6 +378,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from .updates import UpdateCheck, check_enabled
     from .services import open_services
 
+    _create_if_new(args.path)
     services = open_services(args.path, backend_name=args.backend)
 
     allowed_hosts = set(args.allow_host)
