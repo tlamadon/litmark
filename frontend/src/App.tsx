@@ -57,6 +57,17 @@ import {
   useWidths,
   useTyping,
 } from './Phone'
+import { DuoButton, SeatStrip, SeatTabs } from './Duo'
+import {
+  broughtBack,
+  putAway,
+  rememberDuo,
+  ROOM_FOR_THREE_QUERY,
+  seated as seatedPanes,
+  storedDuo,
+  touched,
+  type Seat,
+} from './seats'
 import {
   AFTER_ASK,
   afterLooking,
@@ -205,6 +216,19 @@ function storedSourceShare(): number {
   return SOURCE_DEFAULT_SHARE
 }
 
+/** Whether the window answers to a media query, kept up as it is resized. */
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const media = window.matchMedia(query)
+    const onChange = (): void => setMatches(media.matches)
+    onChange()
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [query])
+  return matches
+}
+
 /** This window's own storage, where it is let have any. */
 function localStore(): Storage | null {
   try {
@@ -325,10 +349,46 @@ export function App() {
   // In focus a wide window is laid out as a phone is: one pane, and the bar
   // along the bottom to go between them.
   const phone = widths.phone || focus
-  const narrow = widths.narrow
+  // Duo, an experiment (see `seats.ts`): two panes at a time in a window that
+  // is not wide — the one worked in stays, and what is asked for from it
+  // takes the other seat. This window's own business too.
+  const [duo, setDuo] = useState(() => storedDuo(localStore()))
+  const duoRef = useRef(duo)
+  duoRef.current = duo
+  const toggleDuo = useCallback((): void => {
+    const next = !duoRef.current
+    rememberDuo(localStore(), next)
+    setDuo(next)
+  }, [])
+  const roomForThree = useMedia(ROOM_FOR_THREE_QUERY)
+  // Where there are tabs — a phone, focus — or room for all three, it stands aside.
+  const duoOn = duo && !phone && !roomForThree
+  // The panes in the order they were last worked in, and those put away by hand.
+  const [recent, setRecent] = useState<readonly Seat[]>([])
+  const [away, setAway] = useState<ReadonlySet<Seat>>(new Set())
+  /** A pane is worked in, or asked for: it has a seat, whichever must give one up. */
+  const summon = useCallback((seat: Seat): void => {
+    setRecent((before) => touched(before, seat))
+    setAway((before) => broughtBack(before, seat))
+  }, [])
+  // In Duo the panel of the session is laid over the panes rather than set
+  // beside them: whether it is out.
+  const [drawer, setDrawer] = useState(false)
+  // Two seats are two readable columns at any width that is not a phone's:
+  // the paper does not have to take the text's place.
+  const narrow = widths.narrow && !duoOn
   // The tab the reader chose; null until one is, when whichever pane has
   // something in it is shown (see `shownPane`).
-  const [phoneTab, setPhoneTab] = useState<PhoneTab | null>(null)
+  const [phoneTab, setPhoneTabOnly] = useState<PhoneTab | null>(null)
+  // Wherever a phone is taken to another tab, a pane is being asked for: in
+  // Duo that is what seats it.
+  const setPhoneTab = useCallback(
+    (tab: PhoneTab | null): void => {
+      setPhoneTabOnly(tab)
+      if (tab) summon(tab)
+    },
+    [summon],
+  )
   const phoneTabRef = useRef(phoneTab)
   phoneTabRef.current = phoneTab
   // The tab each session was left on, to come back to it there.
@@ -367,12 +427,12 @@ export function App() {
   const toPaper = useCallback((): void => {
     if (narrow) setSourceTakesOver(true)
     setPhoneTab('paper')
-  }, [narrow])
+  }, [narrow, setPhoneTab])
   /** And to the text. */
   const toText = useCallback((): void => {
     setSourceTakesOver(false)
     setPhoneTab('text')
-  }, [])
+  }, [setPhoneTab])
 
   const insertRef = useRef<((markdown: string) => void) | null>(null)
   const revealRef = useRef<((referenceId: string) => RevealResult) | null>(null)
@@ -856,13 +916,15 @@ export function App() {
       )
       return false
     }
-    // The answer is read in the chat: brought out if it was put away.
+    // The answer is read in the chat: brought out if it was put away, and in
+    // Duo seated beside the passage.
     setShowChat(true)
+    summon('chat')
     // In focus the answer is read over the passage, which stays where it is.
     if (focusRef.current) peekAt({ kind: 'chat' })
     else if (AFTER_ASK === 'chat') setPhoneTab('chat')
     return true
-  }, [peekAt])
+  }, [peekAt, summon, setPhoneTab])
 
   const reloadReferences = useCallback(async (): Promise<void> => {
     if (!openDocument) {
@@ -1647,7 +1709,17 @@ export function App() {
     : null
   // What is peeked at, if anything is: the last of the peeks come to.
   const peek = focus ? (peeks[peeks.length - 1] ?? null) : null
-  const looking = (phone ? pane === 'chat' || peek?.kind === 'chat' : showChat)
+  // In Duo, beside what is open: which of the panes there are, and which two
+  // of them are seated. Over the library there is the library and the chat.
+  const underLibrary = library || (target.kind === 'empty' && openDocument === null)
+  const present: readonly Seat[] = [
+    ...(target.kind !== 'empty' ? (['text'] as const) : []),
+    ...(openDocument !== null ? (['paper'] as const) : []),
+    'chat',
+  ]
+  const seats = duoOn && !underLibrary ? seatedPanes(present, away, recent) : null
+  const chatShown = seats ? seats.includes('chat') : showChat
+  const looking = (phone ? pane === 'chat' || peek?.kind === 'chat' : chatShown)
     ? conversationId
     : null
   lookingAt.current = looking
@@ -1671,6 +1743,31 @@ export function App() {
     setOpenList(null)
     setAboutFor(null)
   }, [phone, library, conversationId, textOpen, paperOpen])
+  // The panel of the session laid over the panes is put away by a press
+  // anywhere outside it — which still does what it was pressed for — and by
+  // Escape; and it goes with what it was over.
+  const drawerRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!drawer) return
+    const onDown = (event: PointerEvent): void => {
+      const at = event.target as Node | null
+      if (at && drawerRef.current?.contains(at)) return
+      if (at instanceof Element && at.closest('[data-action="show-sidebar"]')) return
+      setDrawer(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setDrawer(false)
+    }
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [drawer])
+  useEffect(() => {
+    setDrawer(false)
+  }, [duoOn, library, conversationId])
   // A window widened past a phone, but not to where the text and the paper
   // go side by side, shows one of the two: the one that was on show here.
   useEffect(() => {
@@ -1839,14 +1936,51 @@ export function App() {
   // typed — because it is hidden, not taken away.
   const showSourceRegion = phone
     ? openDocument !== null
-    : !inLibrary &&
-      showSource &&
-      openDocument !== null &&
-      (!narrow || sourceTakesOver || target.kind === 'empty')
+    : seats
+      ? seats.includes('paper')
+      : !inLibrary &&
+        showSource &&
+        openDocument !== null &&
+        (!narrow || sourceTakesOver || target.kind === 'empty')
   // With no note or summary open, a paper being read has the page to itself.
   const showMain = phone
     ? target.kind !== 'empty'
-    : !inLibrary && target.kind !== 'empty' && (!narrow || !sourceTakesOver)
+    : seats
+      ? seats.includes('text')
+      : !inLibrary && target.kind !== 'empty' && (!narrow || !sourceTakesOver)
+  // In Duo a pane that has stepped out is hidden, not taken away: it keeps
+  // its place, its page and what was half typed, as a phone's panes do.
+  const textKept = showMain || (seats !== null && target.kind !== 'empty')
+  const paperKept = showSourceRegion || (seats !== null && openDocument !== null)
+  /** A pane's class in Duo: whether it is seated, or kept out of sight. */
+  const seatClass = (name: string, seat: Seat): string =>
+    seats && !seats.includes(seat) ? `${name} out` : name
+  /** Put a pane away by hand: the third, if there is one, has its seat. */
+  const stepOut = (seat: Seat): void => {
+    if (seats) setAway((before) => putAway(before, seat, seats))
+  }
+  /** What a pane that stepped out is known by, on the strip it leaves. */
+  const stripFor = (seat: Seat) =>
+    seats &&
+    present.includes(seat) &&
+    !seats.includes(seat) && (
+      <SeatStrip
+        seat={seat}
+        name={
+          seat === 'text'
+            ? currentTitle
+            : seat === 'paper'
+              ? (nameOf(openDocument ?? undefined) ?? openDocument?.display_title ?? 'Paper')
+              : (onScreen?.title ?? 'Conversation')
+        }
+        chat={
+          seat === 'chat'
+            ? chatSign(onScreen, conversationId !== null && waiting.has(conversationId))
+            : undefined
+        }
+        onPress={() => summon(seat)}
+      />
+    )
   /**
    * What is open in the session, of one kind, to go to another of them: over
    * the bar on a phone, let down from the pane's title in a wide window.
@@ -1856,7 +1990,7 @@ export function App() {
       ? textsOpen.map((text) => ({
           key: targetKey(text),
           label: titleOf(text),
-          current: showMain && targetKey(text) === docKey,
+          current: textKept && targetKey(text) === docKey,
         }))
       : papersOpen.map((id) => {
           const paper = state.documents.find((d) => d.document_id === id)
@@ -1869,6 +2003,8 @@ export function App() {
   /** Go to one of them: a paper, at the page it was left on. */
   const pickOpen = (kind: 'text' | 'paper', key: string): void => {
     setOpenList(null)
+    // Asked for by name, it is seated, in Duo, if it had stepped out.
+    summon(kind)
     if (kind === 'text') {
       const text = textsOpen.find((own) => targetKey(own) === key)
       if (text && key !== docKey) setTarget({ ...text })
@@ -1954,7 +2090,7 @@ export function App() {
       onOpen={openTarget}
       onOpenSource={(id) => void openSource(id)}
       onUndo={(changeId) => void undo({ change_id: changeId })}
-      onCollapse={() => setShowChat(false)}
+      onCollapse={() => (seats ? stepOut('chat') : setShowChat(false))}
       downloads={state.settings?.downloads ?? 'ask'}
       onDownloads={(mode) => {
         // The server announces the change, and the state is read again.
@@ -2040,8 +2176,11 @@ export function App() {
       onClose={closeOpen}
       onOpenAnother={(kind) => openLibrary(kind === 'text' ? 'notes' : 'papers')}
       onNewNote={() => void createNote()}
-      headings={showMain ? headings : []}
-      onGotoHeading={(index) => gotoHeadingRef.current?.(index)}
+      headings={textKept ? headings : []}
+      onGotoHeading={(index) => {
+        summon('text')
+        gotoHeadingRef.current?.(index)
+      }}
       outline={outline}
       page={pdfPage}
       onGotoPage={(page) => {
@@ -2050,7 +2189,7 @@ export function App() {
         setGotoNonce((value) => value + 1)
         toPaper()
       }}
-      onCollapse={() => setShowSidebar(false)}
+      onCollapse={() => (seats ? setDrawer(false) : setShowSidebar(false))}
     >
       <Related
         related={related && related.key === subjectKey ? related.value : null}
@@ -2070,8 +2209,9 @@ export function App() {
         focus ? 'focus' : '',
         peek ? 'peeking' : '',
         phone && typing ? 'typing' : '',
-        !phone && !showChat ? 'chat-collapsed' : '',
+        !phone && !chatShown ? 'chat-collapsed' : '',
         !phone && !showSourceRegion ? 'source-hidden' : '',
+        seats ? 'seats' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -2152,6 +2292,19 @@ export function App() {
           onRename={renameConversation}
         />
         <span class="spacer" />
+        {seats && (
+          <SeatTabs
+            present={present}
+            seated={seats}
+            chat={chatSign(onScreen, conversationId !== null && waiting.has(conversationId))}
+            onPress={(seat) => {
+              if (!present.includes(seat)) openLibrary(seat === 'text' ? 'notes' : 'papers')
+              else if (seats.includes(seat)) stepOut(seat)
+              else summon(seat)
+            }}
+          />
+        )}
+        <DuoButton on={duo} toggle={toggleDuo} standsAside={duo && !duoOn} />
         <FocusButton on={focus} toggle={toggleFocus} label />
         {!connected && <span class="badge warn">Reconnecting…</span>}
         {syncStatus}
@@ -2170,7 +2323,21 @@ export function App() {
         </div>
       )}
 
-      <div class="body" style={{ '--chat-width': `${chatWidth}px` }}>
+      <div
+        class="body"
+        style={{ '--chat-width': `${chatWidth}px` }}
+        // The pane last worked in is the one that keeps its seat, in Duo.
+        onPointerDownCapture={(event) => {
+          const pane = (event.target as Element | null)?.closest?.('[data-pane]')
+          const seat = pane?.getAttribute('data-pane') as Seat | null | undefined
+          if (seat) setRecent((before) => touched(before, seat))
+        }}
+        onFocusCapture={(event) => {
+          const pane = (event.target as Element | null)?.closest?.('[data-pane]')
+          const seat = pane?.getAttribute('data-pane') as Seat | null | undefined
+          if (seat) setRecent((before) => touched(before, seat))
+        }}
+      >
         {phone ? (
           aboutFor !== null && (
             <AboutSheet
@@ -2186,7 +2353,7 @@ export function App() {
               {sidebar}
             </AboutSheet>
           )
-        ) : showSidebar ? (
+        ) : showSidebar && !seats ? (
           // Over the library, the tags to narrow it by; beside what is open,
           // what the session has open.
           inLibrary ? (
@@ -2195,18 +2362,26 @@ export function App() {
             sessionPanel
           )
         ) : (
+          // In Duo the panel of the session has no column of its own: it is
+          // laid over the panes from this strip, and put away again.
           <button
             type="button"
             class="rail rail-left"
             data-action="show-sidebar"
+            aria-expanded={seats ? drawer : undefined}
             title={inLibrary ? 'Show the tag filters' : 'Show what is open in this session'}
-            onClick={() => setShowSidebar(true)}
+            onClick={() => (seats ? setDrawer(!drawer) : setShowSidebar(true))}
           >
             <span class="rail-mark">
               <BarIcon name="fold-right" />
             </span>
             <span class="rail-label">{inLibrary ? 'Tags' : 'Session'}</span>
           </button>
+        )}
+        {seats && drawer && (
+          <div class="session-drawer" ref={drawerRef}>
+            {sessionPanel}
+          </div>
         )}
 
         {inLibrary && (
@@ -2232,11 +2407,14 @@ export function App() {
           />
         )}
 
-        {(showMain || phone) && (
+        {stripFor('text')}
+        {(textKept || phone) && (
           <main
-            class={paneClass('main', 'text')}
+            class={seatClass(paneClass('main', 'text'), 'text')}
+            data-pane="text"
             // Beside the paper, the two divide the room as the reader set it.
-            style={showSourceRegion && !phone ? splitStyle(1 - sourceShare) : undefined}
+            // In Duo the two that are seated share it evenly.
+            style={showSourceRegion && !phone && !seats ? splitStyle(1 - sourceShare) : undefined}
           >
             {narrow && !phone && openDocument && (
               <div class="main-head">
@@ -2355,12 +2533,14 @@ export function App() {
           </main>
         )}
 
-        {showSourceRegion && openDocument && (
+        {stripFor('paper')}
+        {paperKept && openDocument && (
           <aside
-            class={paneClass('source', 'paper')}
-            style={showMain && !phone ? splitStyle(sourceShare) : undefined}
+            class={seatClass(paneClass('source', 'paper'), 'paper')}
+            data-pane="paper"
+            style={showMain && !phone && !seats ? splitStyle(sourceShare) : undefined}
           >
-            {showMain && !narrow && (
+            {showMain && !narrow && !seats && (
               <div
                 class="source-splitter"
                 role="separator"
@@ -2509,13 +2689,14 @@ export function App() {
           passageIn={passageIn}
           onAsk={askAbout}
           // A reference is put into the text that is open: with none, there is nowhere.
-          onCite={showMain ? (withQuote) => void insertReference(withQuote) : undefined}
+          onCite={textKept ? (withQuote) => void insertReference(withQuote) : undefined}
           docked={phone}
         />
 
-        {phone || showChat ? (
-          <aside class={paneClass('chat-drawer', 'chat')}>
-            {!phone && (
+        {stripFor('chat')}
+        {phone || seats || showChat ? (
+          <aside class={seatClass(paneClass('chat-drawer', 'chat'), 'chat')} data-pane="chat">
+            {!phone && !seats && (
             <div
               class="chat-splitter"
               role="separator"

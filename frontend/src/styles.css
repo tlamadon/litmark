@@ -692,7 +692,8 @@ select {
 
 /* Beside the panes, its name is on a line as theirs are: as tall, ruled off
    at the same place, and kept in sight while what is under it is scrolled. */
-.body > .sidebar > .panel-head {
+.body > .sidebar > .panel-head,
+.session-drawer > .sidebar > .panel-head {
   position: sticky;
   top: -0.6rem; /* the panel's own padding, which it is set out over */
   z-index: 1;
@@ -704,7 +705,8 @@ select {
   background: var(--panel);
 }
 
-.body > .sidebar > .panel-head .ghost.icon {
+.body > .sidebar > .panel-head .ghost.icon,
+.session-drawer > .sidebar > .panel-head .ghost.icon {
   display: inline-grid;
   place-items: center;
   min-width: var(--control);
@@ -712,7 +714,8 @@ select {
   padding: 0;
 }
 
-.body > .sidebar > .panel-head .ghost.icon:hover {
+.body > .sidebar > .panel-head .ghost.icon:hover,
+.session-drawer > .sidebar > .panel-head .ghost.icon:hover {
   color: var(--ink);
 }
 
@@ -873,6 +876,136 @@ select {
 /* It is under the button that says what it is. */
 .about-pop .panel-head {
   display: none;
+}
+
+/* -------------------------------------------------------------------- duo */
+
+/* Duo (see seats.ts): two of the three panes at a time, in one order, the
+   room shared evenly — so the one that stays is not resized when the other
+   seat changes hands. */
+.shell.seats .body {
+  position: relative;
+}
+
+.shell.seats .body > .main,
+.shell.seats .body > .source,
+.shell.seats .body > .chat-drawer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* A pane that has stepped out is kept, out of sight and out of the row, at
+   the width of the seat it will come back to: its page is not drawn again
+   for having been away. Two strips are beside the seats then: the session's,
+   and its own. */
+.shell.seats .body > [data-pane].out {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc((100% - 3.8rem) / 2);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The strip it leaves, where it would be: what it is, and what is in it. */
+.body > .seat-strip {
+  gap: 0.5rem;
+}
+
+.seat-strip:hover {
+  background: var(--bg);
+}
+
+.seat-strip-paper,
+.seat-strip-chat {
+  border-left: 1px solid var(--rule);
+}
+
+.rail-name {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 18rem;
+  writing-mode: vertical-rl;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.seat-tab-icon {
+  position: relative;
+  display: inline-grid;
+}
+
+/* The three panes, in the top bar: the two that are seated are lit. */
+.seat-tabs {
+  flex: none;
+  display: flex;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+}
+
+.seat-tab {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.6rem;
+  border: 0;
+  background: none;
+  font-size: 0.84rem;
+  color: var(--muted-strong);
+}
+
+.seat-tab:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.seat-tab:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
+.seat-tab + .seat-tab {
+  border-left: 1px solid var(--rule);
+}
+
+.seat-tab:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.seat-tab.on {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* Nothing of its kind is open: it leads to the library instead. */
+.seat-tab.empty {
+  color: var(--muted);
+}
+
+/* The panel of the session, laid over the panes beside its strip rather than
+   set among them, so that asking for it moves nothing. */
+.session-drawer {
+  position: absolute;
+  z-index: 32;
+  top: 0;
+  bottom: 0;
+  left: 1.9rem;
+  width: min(17rem, calc(100% - 1.9rem));
+  display: flex;
+  border-left: 1px solid var(--rule);
+  border-right: 1px solid var(--rule);
+  background: var(--panel);
+  box-shadow: 10px 0 28px rgba(20, 16, 10, 0.16);
+}
+
+.session-drawer > .sidebar {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  overflow: auto;
 }
 
 /* A folded panel leaves a strip at its own edge, which brings it back. */

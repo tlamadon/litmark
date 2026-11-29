@@ -12,6 +12,8 @@ export function mediaMatches(query, { width, height = 0, touch = false }) {
       .every((part) => {
         const limit = /^\(max-width: ([\d.]+)px\)$/.exec(part)
         if (limit) return width <= Number(limit[1])
+        const least = /^\(min-width: ([\d.]+)px\)$/.exec(part)
+        if (least) return width >= Number(least[1])
         if (part === '(orientation: portrait)') return height >= width
         if (part === '(any-pointer: coarse)' || part === '(pointer: coarse)') return touch
         return false

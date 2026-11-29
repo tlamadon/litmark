@@ -1380,6 +1380,122 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 
+test('Duo: two panes at a time, the one worked in kept, and the one that steps out left as a strip', async (t) => {
+  // A session with a note and a paper open in it: with the chat, three panes.
+  const working = {
+    ...CONVERSATION,
+    view: { target: { kind: 'note', noteId: 'welcome' }, documentId: 'doc-001', page: 1, attached: [], library: false },
+  }
+  const routes = new Map(ROUTES)
+  routes.set('/api/state', { ...STATE, conversations: [working] })
+  routes.set('/api/conversations', { conversations: [working] })
+  routes.set('/api/conversations/conv-1', { ...ROUTES.get('/api/conversations/conv-1'), view: working.view })
+  const bundle = readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8')
+  const open = async (width) => {
+    const dom = buildDom({ routes: new Map(routes), width })
+    t.after(() => dom.window.close())
+    dom.window.eval(bundle)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    return dom.window
+  }
+  const window = await open(1400)
+  const root = window.document.getElementById('app')
+  const settle = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  // Worked in: a press somewhere in the pane.
+  const workIn = (pane) =>
+    root.querySelector(`.body > [data-pane="${pane}"]`).dispatchEvent(new window.Event('pointerdown', { bubbles: true }))
+  const seated = () =>
+    [...root.querySelectorAll('.body > [data-pane]')]
+      .filter((pane) => !pane.classList.contains('out'))
+      .map((pane) => pane.dataset.pane)
+  const strips = () => [...root.querySelectorAll('.body > .seat-strip')].map((strip) => strip.dataset.action)
+  const lit = () => [...root.querySelectorAll('.seat-tab.on')].map((tab) => tab.dataset.seat)
+
+  // As it was: the three side by side, and nothing of Duo but its switch.
+  assert.deepEqual(seated(), ['text', 'paper', 'chat'])
+  assert.equal(root.querySelector('.seat-tabs'), null)
+  assert.ok(root.querySelector('.body > .session-panel'), 'the panel of the session is not beside the panes')
+
+  click(root.querySelector('[data-action="duo"]'))
+  await settle()
+  assert.ok(root.querySelector('.shell').classList.contains('seats'))
+  // Two are seated; the third is kept, out of sight, and has left a strip.
+  assert.deepEqual(seated(), ['text', 'paper'])
+  assert.deepEqual(strips(), ['show-chat'])
+  assert.deepEqual(lit(), ['text', 'paper'])
+  assert.ok(root.querySelector('.body > .chat-drawer.out .composer, .body > .chat-drawer.out textarea'), 'the chat was taken away, not hidden')
+  // The panel of the session is laid over the panes from its strip, not set among them.
+  assert.equal(root.querySelector('.body > .session-panel'), null)
+  click(root.querySelector('[data-action="show-sidebar"]'))
+  await settle()
+  assert.ok(root.querySelector('.session-drawer .session-panel'))
+  assert.deepEqual(seated(), ['text', 'paper'], 'asking for the panel moved a pane')
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await settle()
+  assert.equal(root.querySelector('.session-drawer'), null)
+
+  // Working in the paper, the chat is asked for: the note gives way, not the paper.
+  workIn('paper')
+  click(root.querySelector('[data-action="show-chat"]'))
+  await settle()
+  assert.deepEqual(seated(), ['paper', 'chat'])
+  assert.deepEqual(strips(), ['show-text'])
+  assert.ok((root.querySelector('.seat-strip-text')?.textContent ?? '').includes('Welcome'))
+  assert.ok(root.querySelector('.body > .main.out .cm-content'), 'the note was taken away, not hidden')
+  // Working in the chat, the note is asked for by its tab: the paper gives way.
+  workIn('chat')
+  click(root.querySelector('.seat-tab[data-seat="text"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text', 'chat'])
+  assert.deepEqual(strips(), ['show-paper'])
+  // The chat put away by hand: the paper has its seat.
+  click(root.querySelector('.seat-tab[data-seat="chat"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text', 'paper'])
+  // And it stays away, whichever of the others is worked in.
+  workIn('text')
+  workIn('paper')
+  await settle()
+  assert.deepEqual(seated(), ['text', 'paper'])
+  // The paper put away too, the note is alone; it cannot be put away as well.
+  click(root.querySelector('.seat-tab[data-seat="paper"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text'])
+  click(root.querySelector('.seat-tab[data-seat="text"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text'])
+  // Asked for again from the note's own list of what is open, the paper is back.
+  click(root.querySelector('[data-action="show-paper"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text', 'paper'])
+
+  // Over the library there is the library and the chat, as ever; and back.
+  click(root.querySelector('[data-action="library"]'))
+  await settle()
+  assert.equal(root.querySelector('.seat-tabs'), null)
+  assert.ok(root.querySelector('.body > .library') && root.querySelector('.body > .chat-drawer:not(.out)'))
+  click(root.querySelector('[data-action="library"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text', 'paper'])
+
+  // Turned off, the three are side by side again.
+  click(root.querySelector('[data-action="duo"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text', 'paper', 'chat'])
+  assert.equal(root.querySelector('.seat-strip'), null)
+
+  // Where there is room for all three it stands aside, on or not.
+  const wide = await open(1800)
+  const wideRoot = wide.document.getElementById('app')
+  wideRoot.querySelector('[data-action="duo"]').dispatchEvent(new wide.MouseEvent('click', { bubbles: true }))
+  await settle()
+  assert.equal(wideRoot.querySelector('[data-action="duo"]').getAttribute('aria-pressed'), 'true')
+  assert.equal(wideRoot.querySelector('.shell').classList.contains('seats'), false)
+  assert.equal(wideRoot.querySelector('.seat-tabs'), null)
+  assert.equal(wideRoot.querySelectorAll('.body > [data-pane]:not(.out)').length, 3)
+})
+
 test('a tablet held upright has the one-pane layout; on its side, the panes side by side', async (t) => {
   const bundle = readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8')
   const at = async (width, height = 0, touch = false) => {
