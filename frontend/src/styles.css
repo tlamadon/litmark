@@ -24,6 +24,11 @@
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --shadow: 0 1px 2px rgba(35, 32, 28, 0.06);
+  /* The line at the top of each pane, and what is pressed on it: one height
+     for the line and one for its controls, whichever pane it is, so that the
+     panes side by side are ruled off at the same place. */
+  --bar: 2.5rem;
+  --control: 1.625rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -685,6 +690,32 @@ select {
   margin: 0;
 }
 
+/* Beside the panes, its name is on a line as theirs are: as tall, ruled off
+   at the same place, and kept in sight while what is under it is scrolled. */
+.body > .sidebar > .panel-head {
+  position: sticky;
+  top: -0.6rem; /* the panel's own padding, which it is set out over */
+  z-index: 1;
+  flex: none;
+  min-height: var(--bar);
+  margin: -0.6rem -0.6rem -0.3rem;
+  padding: 0 0.5rem 0 0.6rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.body > .sidebar > .panel-head .ghost.icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--control);
+  height: var(--control);
+  padding: 0;
+}
+
+.body > .sidebar > .panel-head .ghost.icon:hover {
+  color: var(--ink);
+}
+
 /* A folded panel leaves a strip at its own edge, which brings it back. */
 .body > .rail {
   flex: none;
@@ -692,8 +723,8 @@ select {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0;
+  gap: 0.6rem;
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: var(--panel);
@@ -712,6 +743,17 @@ select {
 
 .rail-right {
   border-left: 1px solid var(--rule);
+}
+
+/* The mark that opens it sits where a pane's bar would be, and is ruled off
+   as one: the line under the bars runs the width of the window. */
+.rail-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--bar);
+  border-bottom: 1px solid var(--rule);
 }
 
 .rail-label {
@@ -1292,11 +1334,166 @@ button.tag:hover {
 }
 
 .editor-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.3rem 1rem;
+  min-height: var(--bar);
+  padding: 0 0.5rem;
   gap: 0.6rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* What is in a pane is named in the same face and size in every pane: the
+   text, the paper, the conversation. */
+.editor-title,
+.pdf-title,
+.chat-head .conv-label {
+  font-family: var(--serif);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* The name is pressed for what else of its kind is open in the session, as the
+   chat's is for the other conversations: the mark beside it says so. */
+.bar-title,
+.pdf-controls .bar-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.4rem;
+  height: var(--control);
+  margin: 0;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.bar-title:hover,
+.bar-title.on,
+.pdf-controls .bar-title:hover,
+.pdf-controls .bar-title.on {
+  border-color: var(--rule);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.bar-title .editor-title,
+.bar-title .pdf-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.editor-bar .bar-title {
+  min-width: 6ch;
+}
+
+/* The paper's has what room the controls leave, as its name had. */
+.pdf-controls .bar-title {
+  flex: 1000 1 0;
+  min-width: 3ch;
+  margin-right: 0.2rem;
+}
+
+/* The list let down from it, in a wide window: under the bar, in the pane,
+   and as close-set as the chat's list of conversations. */
+.shell:not(.phone) .body > .main {
+  position: relative;
+}
+
+.shell:not(.phone) .open-list {
+  position: absolute;
+  top: calc(var(--bar) - 3px);
+  left: 0.4rem;
+  right: auto;
+  bottom: auto;
+  width: min(24rem, calc(100% - 0.8rem));
+  max-width: none;
+  max-height: min(70vh, 34rem);
+  margin: 0;
+  padding: 0.35rem;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(20, 16, 10, 0.18);
+  font-size: 0.9rem;
+  animation: none;
+}
+
+.shell:not(.phone) .open-list li {
+  border-radius: 7px;
+}
+
+.shell:not(.phone) .open-list li:hover {
+  background: var(--bg);
+}
+
+.shell:not(.phone) .open-list li.on {
+  background: var(--accent-soft);
+}
+
+.shell:not(.phone) .open-list .open-item {
+  min-height: 2rem;
+  padding-left: 0.5rem;
+}
+
+.shell:not(.phone) .open-list .open-close {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 7px;
+  font-size: 1.05rem;
+}
+
+.shell:not(.phone) .open-list .open-close:hover {
+  color: var(--danger);
+}
+
+.shell:not(.phone) .open-list-foot button {
+  min-height: 1.9rem;
+  border-radius: 7px;
+  font-size: 0.86rem;
+}
+
+.shell:not(.phone) .open-list-foot button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* What is pressed on a pane's bar is quiet until the pointer is on it, and of
+   one size: the way back, the pages, the zoom, the way out. */
+.editor-bar .back-step,
+.chat-head .ghost.icon,
+.pdf-controls button,
+.pdf-controls .download {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--control);
+  height: var(--control);
+  padding: 0 0.3rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted-strong);
+  line-height: 1;
+}
+
+/* No heavier than the rule it is written beside, so that what says more of a
+   button — that it is on, that it is a colour — is still what is seen. */
+.editor-bar .back-step:where(:hover:not(:disabled)),
+.chat-head .ghost.icon:where(:hover),
+.pdf-controls button:where(:hover:not(:disabled)),
+.pdf-controls .download:where(:hover) {
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.bar-icon {
+  display: block;
 }
 
 /* The hint is worth its room only where there is room. */
@@ -1310,14 +1507,38 @@ button.tag:hover {
   }
 }
 
+/* In a narrow pane, while the text is edited, what can be done to it has a
+   line of its own under its name — as it has on a phone — rather than run off
+   the end of the bar. The name's line stays as tall as the other panes'. */
+@container (max-width: 460px) {
+  .editor:not(.reading) .editor-bar {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-bottom: 0.4rem;
+  }
+
+  .editor:not(.reading) .editor-bar > .editor-title {
+    flex: 1 1 0;
+    line-height: calc(var(--bar) - 1px);
+  }
+
+  .editor:not(.reading) .editor-bar > .bar-title {
+    flex: 1 1 0;
+    margin-block: calc((var(--bar) - 1px - var(--control)) / 2);
+  }
+
+  .editor:not(.reading) .editor-bar .editor-actions {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}
+
 /* What is open, named in the bar rather than on a line of its own. */
 .editor-title {
   flex: 0 1 auto;
   min-width: 6ch;
   margin: 0;
-  font-family: var(--serif);
-  font-size: 1rem;
-  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1329,16 +1550,23 @@ button.tag:hover {
 
 /* The way back to what was open before. */
 .editor-bar .back-step {
-  flex: none;
-  padding: 0.05rem 0.4rem;
-  margin: 0 -0.2rem 0 -0.4rem;
-  color: var(--muted-strong);
+  margin-right: -0.3rem;
 }
 
 .editor-bar .back-step:disabled {
   opacity: 0.35;
   cursor: default;
   border-color: transparent;
+}
+
+/* On a phone it is set in from the edge as the title beside it is. */
+:where(.shell.phone) .editor-bar .back-step {
+  padding: 0.05rem 0.4rem;
+  margin: 0 -0.2rem 0 -0.4rem;
+}
+
+:where(.shell.phone) .editor-bar {
+  border-bottom: 0;
 }
 
 .save-state {
@@ -1385,6 +1613,20 @@ button.tag:hover {
   border: 0;
   padding: 0.15rem 0.6rem;
   color: var(--muted-strong);
+}
+
+/* On a bar, the two ways are as tall as the buttons beside them — and so are
+   the chat's two, on its bar. */
+.editor-bar .mode-tabs button,
+.editor-bar .toggle {
+  min-height: calc(var(--control) - 2px);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.editor-bar .toggle {
+  min-height: var(--control);
+  white-space: nowrap;
 }
 
 .mode-tabs button + button {
@@ -1574,7 +1816,8 @@ button.tag:hover {
 /* Narrower still, the paper's name is down to a letter, and its room is worth
    more as a button: the name is on the tab above, and in the panel beside. */
 @container (max-width: 400px) {
-  .pdf-bar .pdf-title {
+  .pdf-bar .pdf-title,
+  .pdf-bar .bar-title {
     display: none;
   }
 
@@ -1585,21 +1828,46 @@ button.tag:hover {
   }
 }
 
-/* One line for the whole of it: the page is what the panel is for. */
-.pdf-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.2rem 0.4rem;
-  border-bottom: 1px solid var(--rule);
-  font-size: 0.84rem;
+/* Where the bar names the paper too — beside the other panes, in a wide
+   window — the name is what the room is kept for, and what is only read goes
+   sooner: each goes at the width where the name would be down to a word. */
+@container (max-width: 660px) {
+  .shell:not(.phone) .pdf-bar .pdf-legend {
+    display: none;
+  }
 }
 
+@container (max-width: 590px) {
+  .shell:not(.phone) .pdf-controls .zoom {
+    display: none;
+  }
+}
+
+@container (max-width: 545px) {
+  .shell:not(.phone) .pdf-controls .pdf-total {
+    display: none;
+  }
+}
+
+/* One line for the whole of it: the page is what the panel is for. */
+.pdf-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  min-height: var(--bar);
+  padding: 0 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.8rem;
+}
+
+/* The paper's name has what room the controls leave, all of it: they keep to
+   the far end, as what is pressed on the text's bar and the chat's does. The
+   gap between the pages and the zoom takes the room only where no name is. */
 .pdf-title {
-  flex: 0 1 auto;
+  flex: 1000 1 0;
   min-width: 3ch;
-  margin-right: 0.35rem;
-  font-weight: 550;
+  margin: 0 0.35rem 0 0.2rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1609,45 +1877,15 @@ button.tag:hover {
   min-width: 0.2rem;
 }
 
-.pdf-controls button {
-  border: 1px solid var(--rule);
-  background: var(--panel);
-  border-radius: 5px;
-  min-width: 1.5rem;
-  padding: 0 0.3rem;
-  line-height: 1.45;
-  flex: none;
-}
-
 .pdf-controls form {
   flex: none;
+  display: flex;
 }
 
 /* Saving the PDF: a link that sits among the buttons as one of them. */
-.pdf-controls .download {
-  flex: none;
-  display: grid;
-  place-items: center;
-  min-width: 1.5rem;
-  height: 1.35rem;
-  margin-left: 0.15rem;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  color: inherit;
-}
-
-.pdf-controls .download:hover {
-  border-color: var(--rule);
-}
-
+.pdf-controls .download,
 .pdf-controls .close {
-  border-color: transparent;
-  background: none;
   margin-left: 0.15rem;
-}
-
-.pdf-controls .close:hover {
-  border-color: var(--rule);
 }
 
 .pdf-controls button:disabled {
@@ -1657,12 +1895,44 @@ button.tag:hover {
 
 .pdf-controls input {
   width: 2.6rem;
+  height: var(--control);
   text-align: center;
   border: 1px solid var(--rule);
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 0 0.15rem;
   line-height: 1.45;
   background: var(--bg);
+}
+
+/* On a phone, and in focus, what is pressed on the paper's bar is boxed: a
+   target that is seen before it is pressed. Only the ways out are not. */
+:where(.shell.phone) .pdf-bar {
+  font-size: 0.84rem;
+}
+
+:where(.shell.phone) .pdf-controls button {
+  border-color: var(--rule);
+  border-radius: 5px;
+  background: var(--panel);
+  color: inherit;
+}
+
+:where(.shell.phone) .pdf-controls .download {
+  border-radius: 5px;
+  color: inherit;
+}
+
+:where(.shell.phone) .pdf-controls .close {
+  border-color: transparent;
+  background: none;
+}
+
+:where(.shell.phone) .pdf-controls .close:hover {
+  border-color: var(--rule);
+}
+
+:where(.shell.phone) .pdf-controls input {
+  border-radius: 5px;
 }
 
 .pdf-controls .muted {
@@ -1675,21 +1945,42 @@ button.tag:hover {
   text-align: center;
 }
 
+/* What is on is said as it is on the other bars: Read, Chat. */
 .pdf-controls .fit.active,
 .pdf-controls .ink-toggle.active,
 .pdf-controls .overview-toggle.active,
 .ink-bar .tool.active {
   background: var(--accent-soft);
+  border-color: var(--rule);
+}
+
+.pdf-controls .fit.active,
+.pdf-controls .ink-toggle.active,
+.pdf-controls .overview-toggle.active {
+  color: var(--ink);
+}
+
+/* A tool carries the colour it is dipped in as an ink of its own, for the
+   line under its picture: the picture keeps the colour of the bar's others. */
+.ink-bar .tool {
+  color: var(--muted-strong);
+}
+
+:where(.shell.phone) .ink-bar .tool {
+  color: inherit;
+}
+
+:where(.shell.phone) .pdf-controls .fit.active,
+:where(.shell.phone) .pdf-controls .ink-toggle.active,
+:where(.shell.phone) .pdf-controls .overview-toggle.active,
+:where(.shell.phone) .ink-bar .tool.active {
   border-color: var(--accent);
 }
 
-/* Buttons that are a drawing, not a letter: set like the download beside them. */
-.pdf-controls .ink-toggle,
-.pdf-controls .overview-toggle,
-.ink-bar .tool {
-  display: grid;
-  place-items: center;
-  height: 1.35rem;
+/* Buttons that are a drawing, not a letter. */
+:where(.shell.phone) .pdf-controls .ink-toggle,
+:where(.shell.phone) .pdf-controls .overview-toggle,
+:where(.shell.phone) .ink-bar .tool {
   padding: 0 0.2rem;
 }
 
@@ -2143,11 +2434,19 @@ button.tag:hover {
 
 .chat-head {
   position: relative; /* the conversation menu hangs off it, full width */
+  flex: none;
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.4rem 0.5rem;
+  min-height: var(--bar);
+  padding: 0 0.5rem;
   border-bottom: 1px solid var(--rule);
+}
+
+/* Which conversation: pressed for the others, and no taller than a button. */
+.chat-head .conv-button {
+  min-height: var(--control);
+  padding: 0 0.4rem;
 }
 
 .ghost.icon {
@@ -2391,13 +2690,14 @@ button.tag:hover {
   border: 1px solid var(--rule);
   border-radius: 6px;
   overflow: hidden;
-  font-size: 0.76rem;
+  font-size: 0.8rem;
 }
 
 .view-tabs button {
+  min-height: calc(var(--control) - 2px);
   background: none;
   border: 0;
-  padding: 0.12rem 0.42rem;
+  padding: 0 0.6rem;
   color: var(--muted-strong);
 }
 

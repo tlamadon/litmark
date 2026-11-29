@@ -24,6 +24,7 @@ import { describeOrigin } from './chat/describe'
 import { IngestionStatus } from './Library'
 import { renderMathText } from './markdown'
 import type { Heading } from './outline'
+import { BarIcon } from './PaneHead'
 import { nameOf } from './papers'
 import type { PdfOutlineItem } from './pdf/PdfViewer'
 import { TagFilter, TagInput } from './Tags'
@@ -112,7 +113,7 @@ export function Sidebar(props: SidebarProps) {
           aria-label="Hide this panel"
           onClick={props.onCollapse}
         >
-          «
+          <BarIcon name="fold-left" />
         </button>
       </header>
       {props.library ? (

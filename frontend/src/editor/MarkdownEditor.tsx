@@ -22,7 +22,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { ApiError } from '../api'
 import { headingsOf } from '../outline'
-import { PaneTitle } from '../PaneHead'
+import { BarIcon, BarTitle, PaneTitle } from '../PaneHead'
 import type { KnownPaper } from '../papers'
 import {
   citationsOf,
@@ -105,6 +105,11 @@ export interface MarkdownEditorProps {
    * pressed, where there is `onPress`, to let its headings down.
    */
   paneTitle?: { open: boolean; onPress?: () => void }
+  /**
+   * In a wide window the title is pressed for the other texts open in the
+   * session: whether that list is down, and the press that lets it down.
+   */
+  openMenu?: { open: boolean; onPress: () => void }
   /** Drawn at the far end of the bar: there, the way to the panel about the text. */
   barEnd?: ComponentChildren
 }
@@ -551,7 +556,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
             title={props.back ? `Back to ${props.back.to}` : 'Nothing to go back to'}
             onClick={() => props.back?.go()}
           >
-            ←
+            <BarIcon name="back" />
           </button>
         )}
         {props.title &&
@@ -561,6 +566,14 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
               open={props.paneTitle.open}
               onPress={props.paneTitle.onPress}
               contents="its headings"
+            />
+          ) : props.openMenu ? (
+            <BarTitle
+              title={props.title}
+              face="editor-title"
+              open={props.openMenu.open}
+              onPress={props.openMenu.onPress}
+              others="notes"
             />
           ) : (
             <h2 class="editor-title" title={props.title}>

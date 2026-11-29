@@ -812,6 +812,37 @@ test('the library, what is open, and the panel about it', async (t) => {
   click(root.querySelector('.session[data-session="conv-1"] a'))
   await settle(300)
 
+  // ---- in a wide window the name on a pane's bar is pressed for what else of
+  // its kind is open in the session, as the chat's is for the conversations.
+  const listed = () =>
+    [...root.querySelectorAll('.open-list li')].map((item) => [
+      item.querySelector('.open-item').textContent,
+      item.classList.contains('on'),
+    ])
+  assert.equal(root.querySelector('.open-list'), null)
+  click(root.querySelector('.main .editor-bar [data-action="open-list"]'))
+  await settle(20)
+  assert.equal(root.querySelector('.main .open-list')?.dataset.kind, 'text')
+  assert.deepEqual(listed().filter(([, on]) => on), [['Welcome', true]], JSON.stringify(listed()))
+  // Pressed anywhere else, it is put away, and nothing has changed.
+  click(root.querySelector('.open-list-backdrop'))
+  await settle(20)
+  assert.equal(root.querySelector('.open-list'), null)
+  assert.equal(root.querySelector('.editor-bar .editor-title')?.textContent, 'Welcome')
+  click(root.querySelector('aside.source .pdf-bar [data-action="open-list"]'))
+  await settle(20)
+  assert.equal(root.querySelector('aside.source .open-list')?.dataset.kind, 'paper')
+  assert.deepEqual(
+    listed().filter(([, on]) => on),
+    [['Olley & Pakes (1992)', true]],
+    JSON.stringify(listed()),
+  )
+  // Escape puts it away too, and the paper is as it was.
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await settle(20)
+  assert.equal(root.querySelector('.open-list'), null)
+  assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Olley & Pakes (1992)')
+
   // ---- deleting is asked for, confirmed, and then the note is gone from the
   // page; the paper that was beside it is what is left, and the panel is about it.
   click(root.querySelector('.sidebar [data-action="delete-note"]'))

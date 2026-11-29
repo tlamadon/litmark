@@ -1098,6 +1098,77 @@ describeOrSkip('the application in Firefox', () => {
     }
     await click(client, '[data-action="ink"]')
   })
+
+  test('the lines at the top of the panes are one height, ruled off at one place', async (t) => {
+    await showPaper()
+    // Read, the text's bar is one line at any width: edited, in a narrow pane, it is two.
+    if (await script(client, `return !!document.querySelector('.editor-bar .mode-tabs [data-mode="read"]')`)) {
+      await click(client, '.editor-bar .mode-tabs [data-mode="read"]')
+    }
+    const seen = await script(
+      client,
+      `const edges = (node) => {
+         const box = node.getBoundingClientRect()
+         return { top: Math.round(box.top * 10) / 10, bottom: Math.round(box.bottom * 10) / 10 }
+       }
+       const lines = Object.entries({
+         'the panel beside': '.body > .sidebar > .panel-head',
+         'a folded panel': '.rail .rail-mark',
+         'the text': '.main .editor-bar',
+         'the paper': '.source .pdf-bar:not(.ink-bar)',
+         'the chat': '.chat-head',
+       }).flatMap(([name, selector]) => {
+         const node = document.querySelector(selector)
+         return node ? [{ name, ...edges(node), rule: getComputedStyle(node).borderBottomWidth }] : []
+       })
+       const pressed = [
+         '.editor-bar .back-step', '.editor-bar .mode-tabs',
+         '.source .pdf-bar:not(.ink-bar) button', '.source .pdf-bar:not(.ink-bar) .download', '.source .pdf-bar input',
+         '.chat-head .conv-button', '.chat-head .ghost.icon', '.chat-head .view-tabs',
+       ].flatMap((selector) => [...document.querySelectorAll(selector)]
+         .filter((node) => node.getBoundingClientRect().width > 0)
+         .map((node) => ({ selector, ...edges(node) })))
+       const face = (selector) => {
+         const node = document.querySelector(selector)
+         if (!node || node.getBoundingClientRect().width === 0) return []
+         const style = getComputedStyle(node)
+         return [{ selector, family: style.fontFamily, size: style.fontSize, weight: style.fontWeight }]
+       }
+       return {
+         lines,
+         pressed,
+         names: ['.editor-title', '.pdf-title', '.chat-head .conv-label'].flatMap(face),
+       }`,
+    )
+    if (seen.lines.length < 3) {
+      t.skip(`only ${seen.lines.map((line) => line.name).join(', ')} on show`)
+      return
+    }
+    const [first] = seen.lines
+    for (const line of seen.lines) {
+      assert.deepEqual(
+        [line.top, line.bottom, line.rule],
+        [first.top, first.bottom, '1px'],
+        `${line.name} is not on the line of ${first.name}: ${JSON.stringify(seen.lines)}`,
+      )
+    }
+    // What is pressed on them is one height, and sits at one height.
+    for (const control of seen.pressed) {
+      assert.deepEqual(
+        [control.top, control.bottom],
+        [seen.pressed[0].top, seen.pressed[0].bottom],
+        `${control.selector} is not the size of ${seen.pressed[0].selector}`,
+      )
+    }
+    // What is in each pane is named in one face.
+    for (const name of seen.names) {
+      assert.deepEqual(
+        [name.family, name.size, name.weight],
+        [seen.names[0].family, seen.names[0].size, seen.names[0].weight],
+        `${name.selector} is not set as ${seen.names[0].selector} is`,
+      )
+    }
+  })
 })
 
 /**

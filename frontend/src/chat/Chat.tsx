@@ -24,7 +24,7 @@ import {
   type NoteSummary,
 } from '../api'
 import type { EventStream } from '../events'
-import { ContentsList, PaneHead, PaneTitle } from '../PaneHead'
+import { BarIcon, ContentsList, PaneHead, PaneTitle } from '../PaneHead'
 import type { AgentChoice } from './AgentMenu'
 import { Composer } from './Composer'
 import { ConversationMenu } from './ConversationMenu'
@@ -252,7 +252,7 @@ export function Chat(props: ChatProps) {
           aria-label="New conversation"
           onClick={props.onNew}
         >
-          ＋
+          <BarIcon name="plus" />
         </button>
         <div class="view-tabs" role="tablist" aria-label="How the conversation is shown">
           <button
@@ -283,7 +283,7 @@ export function Chat(props: ChatProps) {
           aria-label="Hide the chat"
           onClick={props.onCollapse}
         >
-          »
+          <BarIcon name="fold-right" />
         </button>
       </header>
       )}

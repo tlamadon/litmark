@@ -49,6 +49,44 @@ export function PaneTitle(props: PaneTitleProps) {
   )
 }
 
+export interface BarTitleProps {
+  /** What is in the pane. */
+  title: string
+  /** Said on hover, where it is more than the title: the file it is. */
+  hint?: string
+  /** The class the name itself is set in: the text's, or the paper's. */
+  face: string
+  /** Whether the list of what else is open is down. */
+  open: boolean
+  onPress: () => void
+  /** What is listed: "notes", "papers". */
+  others: string
+}
+
+/**
+ * The name of what is in a pane, on its bar in a wide window: pressed for
+ * what else of its kind is open in the session, to go to one of them — as the
+ * chat's names the conversation, and is pressed for the others.
+ */
+export function BarTitle(props: BarTitleProps) {
+  return (
+    <button
+      type="button"
+      class={props.open ? 'bar-title on' : 'bar-title'}
+      data-action="open-list"
+      aria-haspopup="dialog"
+      aria-expanded={props.open}
+      title={`${props.hint ?? props.title} — click for the ${props.others} open in this session`}
+      onClick={props.onPress}
+    >
+      <span class={props.face}>{props.title}</span>
+      <span class="conv-caret" aria-hidden="true">
+        ▾
+      </span>
+    </button>
+  )
+}
+
 /** The way to the panel about what is in the pane. */
 export function InfoButton(props: { open: boolean; label: string; onPress: () => void }) {
   return (
@@ -68,6 +106,37 @@ export function InfoButton(props: { open: boolean; label: string; onPress: () =>
         <circle cx="8" cy="4.9" r="0.95" fill="currentColor" />
       </svg>
     </button>
+  )
+}
+
+const BAR_ICONS = {
+  back: 'M13 8H3.2M7.4 3.8 3.2 8l4.2 4.2',
+  previous: 'M10 3.4 5.4 8l4.6 4.6',
+  next: 'M6 3.4 10.6 8 6 12.6',
+  minus: 'M3.4 8h9.2',
+  plus: 'M8 3.4v9.2M3.4 8h9.2',
+  close: 'M4 4l8 8M12 4l-8 8',
+  'fold-left': 'M8 3.8 3.8 8 8 12.2M12.6 3.8 8.4 8l4.2 4.2',
+  'fold-right': 'M8 3.8 12.2 8 8 12.2M3.4 3.8 7.6 8l-4.2 4.2',
+} as const
+
+/**
+ * A mark on a button of a pane's bar. Drawn, not typed: a letter standing in
+ * for one — an arrow, a cross — is as heavy as the reader's font makes it, and
+ * no two of them are alike. These are of one weight, in every pane.
+ */
+export function BarIcon(props: { name: keyof typeof BAR_ICONS }) {
+  return (
+    <svg class="bar-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d={BAR_ICONS[props.name]}
+      />
+    </svg>
   )
 }
 

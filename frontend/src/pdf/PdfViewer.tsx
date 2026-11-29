@@ -42,6 +42,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { api, type DocumentRecord } from '../api'
 import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
 import type { InkTool, Stroke } from './ink'
+import { BarIcon, BarTitle } from '../PaneHead'
 import { InkLayer, type InkMode } from './InkLayer'
 import { Overview } from './Overview'
 import { thumbWidth } from './thumbs'
@@ -129,6 +130,11 @@ export interface PdfViewerProps {
    * the bar below is left to the controls and does not name the paper again.
    */
   head?: ComponentChildren
+  /**
+   * In a wide window the paper's name is pressed for the other papers open in
+   * the session: whether that list is down, and the press that lets it down.
+   */
+  openMenu?: { open: boolean; onPress: () => void }
 }
 
 /** One entry of a PDF's bookmarks: a section, and the page it starts on. */
@@ -696,19 +702,35 @@ export function PdfViewer(props: PdfViewerProps) {
             title={props.back ? `Back to ${props.back.to}` : 'Nowhere to go back to'}
             onClick={() => props.back?.go()}
           >
-            ←
+            <BarIcon name="back" />
           </button>
         )}
-        {props.head === undefined && (
-          <strong
-            class="pdf-title"
-            title={`${props.document.display_title} — ${props.document.original_filename}`}
-          >
-            {props.document.label ?? props.document.display_title}
-          </strong>
-        )}
-        <button type="button" onClick={() => go(currentPage - 1)} disabled={currentPage <= 1}>
-          ‹
+        {props.head === undefined &&
+          (props.openMenu ? (
+            <BarTitle
+              title={props.document.label ?? props.document.display_title}
+              hint={`${props.document.display_title} — ${props.document.original_filename}`}
+              face="pdf-title"
+              open={props.openMenu.open}
+              onPress={props.openMenu.onPress}
+              others="papers"
+            />
+          ) : (
+            <strong
+              class="pdf-title"
+              title={`${props.document.display_title} — ${props.document.original_filename}`}
+            >
+              {props.document.label ?? props.document.display_title}
+            </strong>
+          ))}
+        <button
+          type="button"
+          onClick={() => go(currentPage - 1)}
+          disabled={currentPage <= 1}
+          title="The page before"
+          aria-label="The page before"
+        >
+          <BarIcon name="previous" />
         </button>
         <form
           onSubmit={(event) => {
@@ -732,8 +754,10 @@ export function PdfViewer(props: PdfViewerProps) {
           type="button"
           onClick={() => go(currentPage + 1)}
           disabled={currentPage >= total}
+          title="The next page"
+          aria-label="The next page"
         >
-          ›
+          <BarIcon name="next" />
         </button>
         <button
           type="button"
@@ -783,8 +807,9 @@ export function PdfViewer(props: PdfViewerProps) {
           onClick={() => zoomTo(nearestZoomIndex(scale) - 1)}
           disabled={!fitWidth && zoomIndex === 0}
           title="Zoom out"
+          aria-label="Zoom out"
         >
-          −
+          <BarIcon name="minus" />
         </button>
         <span class="muted zoom">{Math.round(scale * 100)}%</span>
         <button
@@ -792,8 +817,9 @@ export function PdfViewer(props: PdfViewerProps) {
           onClick={() => zoomTo(nearestZoomIndex(scale) + 1)}
           disabled={!fitWidth && zoomIndex === ZOOM_STEPS.length - 1}
           title="Zoom in"
+          aria-label="Zoom in"
         >
-          +
+          <BarIcon name="plus" />
         </button>
         <button
           type="button"
@@ -849,7 +875,7 @@ export function PdfViewer(props: PdfViewerProps) {
             title="Close the paper"
             aria-label="Close the paper"
           >
-            ✕
+            <BarIcon name="close" />
           </button>
         )}
       </header>
