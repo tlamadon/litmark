@@ -41,7 +41,7 @@ import { EventStream, type ServerEvent } from './events'
 import { Library } from './Library'
 import { renderMathText } from './markdown'
 import { headingsOf } from './outline'
-import { BarIcon, ContentsList, InfoButton, PaneHead, PaneTitle } from './PaneHead'
+import { AboutPopover, BarIcon, ContentsList, InfoButton, PaneHead, PaneTitle } from './PaneHead'
 import { PeekDialog, PeekText } from './Peek'
 import { peeked, rememberFocus, steppedBack, storedFocus, type Peek } from './peeks'
 import { nameOf, papersOf } from './papers'
@@ -89,7 +89,8 @@ import {
   targetKey,
   type SessionView,
 } from './Sessions'
-import { Sidebar, type Subject } from './Sidebar'
+import { SessionPanel } from './SessionPanel'
+import { Related, Sidebar, type Subject } from './Sidebar'
 import { UNTAGGED } from './Tags'
 import { SyncStatus } from './SyncStatus'
 import { Version } from './Version'
@@ -1538,16 +1539,16 @@ export function App() {
   // What the panel on the left is about: the note, or the paper — the one
   // whose summary is open, or failing that the one being read.
   const subject = useMemo<Subject>(() => {
-    // On a phone the panel is asked for from the paper's own line, too: it is
-    // then about that paper, whatever the text beside it is.
-    if (phone && aboutFor === 'paper' && openDocument) {
+    // Asked for from the paper's own bar, it is about that paper, whatever
+    // the text beside it is.
+    if (aboutFor === 'paper' && openDocument) {
       return { kind: 'paper', documentId: openDocument.document_id }
     }
     if (target.kind === 'note') return { kind: 'note', noteId: target.noteId }
     if (target.kind === 'summary') return { kind: 'paper', documentId: target.documentId }
     if (target.kind === 'skill') return { kind: 'skill' }
     return openDocument ? { kind: 'paper', documentId: openDocument.document_id } : null
-  }, [target, openDocument?.document_id, phone, aboutFor])
+  }, [target, openDocument?.document_id, aboutFor])
   const subjectKey = !subject
     ? ''
     : subject.kind === 'note'
@@ -1660,13 +1661,15 @@ export function App() {
     setOpenList(null)
     setContentsFor(null)
   }, [pane])
-  // In a wide window the list is let down from a pane's title: it goes with
-  // the pane — the last of its kind closed, the library laid over it, another
+  // In a wide window the list is let down from a pane's title, and what goes
+  // with the thing in it from the end of its bar: they go with the pane — the last of its kind closed, the library laid over it, another
   // session come to — rather than be down again when the pane is back.
   const textOpen = target.kind !== 'empty'
   const paperOpen = openDocument !== null
   useEffect(() => {
-    if (!phone) setOpenList(null)
+    if (phone) return
+    setOpenList(null)
+    setAboutFor(null)
   }, [phone, library, conversationId, textOpen, paperOpen])
   // A window widened past a phone, but not to where the text and the paper
   // go side by side, shows one of the two: the one that was on show here.
@@ -1848,38 +1851,41 @@ export function App() {
    * What is open in the session, of one kind, to go to another of them: over
    * the bar on a phone, let down from the pane's title in a wide window.
    */
+  const itemsOpen = (kind: 'text' | 'paper') =>
+    kind === 'text'
+      ? textsOpen.map((text) => ({
+          key: targetKey(text),
+          label: titleOf(text),
+          current: showMain && targetKey(text) === docKey,
+        }))
+      : papersOpen.map((id) => {
+          const paper = state.documents.find((d) => d.document_id === id)
+          return {
+            key: id,
+            label: nameOf(paper) ?? paper?.display_title ?? id,
+            current: id === openDocument?.document_id,
+          }
+        })
+  /** Go to one of them: a paper, at the page it was left on. */
+  const pickOpen = (kind: 'text' | 'paper', key: string): void => {
+    setOpenList(null)
+    if (kind === 'text') {
+      const text = textsOpen.find((own) => targetKey(own) === key)
+      if (text && key !== docKey) setTarget({ ...text })
+    } else if (key !== openDocument?.document_id) {
+      showDocument(key, lastPageOf(key))
+    }
+  }
+  const closeOpen = (kind: 'text' | 'paper', key: string): void => {
+    if (kind === 'text') closeText(key)
+    else if (!closePaper(key) && phone) setPhoneTab(target.kind === 'empty' ? null : 'text')
+  }
   const listOfOpen = (kind: 'text' | 'paper') => (
     <OpenList
       kind={kind}
-      items={
-        kind === 'text'
-          ? textsOpen.map((text) => ({
-              key: targetKey(text),
-              label: titleOf(text),
-              current: targetKey(text) === docKey,
-            }))
-          : papersOpen.map((id) => {
-              const paper = state.documents.find((d) => d.document_id === id)
-              return {
-                key: id,
-                label: nameOf(paper) ?? paper?.display_title ?? id,
-                current: id === openDocument?.document_id,
-              }
-            })
-      }
-      onPick={(key) => {
-        setOpenList(null)
-        if (kind === 'text') {
-          const text = textsOpen.find((own) => targetKey(own) === key)
-          if (text && key !== docKey) setTarget({ ...text })
-        } else if (key !== openDocument?.document_id) {
-          showDocument(key, lastPageOf(key))
-        }
-      }}
-      onClose={(key) => {
-        if (kind === 'text') closeText(key)
-        else if (!closePaper(key) && phone) setPhoneTab(target.kind === 'empty' ? null : 'text')
-      }}
+      items={itemsOpen(kind)}
+      onPick={(key) => pickOpen(kind, key)}
+      onClose={(key) => closeOpen(kind, key)}
       onOpenAnother={() => openLibrary(kind === 'text' ? 'notes' : 'papers')}
       onNew={kind === 'text' ? () => void createNote() : undefined}
       onDismiss={() => setOpenList(null)}
@@ -1888,14 +1894,13 @@ export function App() {
   /** A pane's class on a phone: one of the three, and whether it is the one on show. */
   const paneClass = (name: string, tab: PhoneTab): string =>
     phone ? `${name} pane${pane === tab ? ' on' : ''}` : name
-  /** Doing what an entry of the panel does puts the sheet away, on a phone. */
-  const fromSheet = <A extends unknown[]>(act: (...args: A) => void): ((...args: A) => void) =>
-    phone
-      ? (...args) => {
-          setAboutFor(null)
-          act(...args)
-        }
-      : act
+  /** Doing what an entry of the panel does puts it away, where it was let down or slid up. */
+  const fromSheet =
+    <A extends unknown[]>(act: (...args: A) => void): ((...args: A) => void) =>
+    (...args) => {
+      setAboutFor(null)
+      act(...args)
+    }
 
   // What sits at the end of the top bar on a wide window, and at the foot of
   // the sheet on a phone.
@@ -1980,8 +1985,7 @@ export function App() {
 
   const sidebar = (
     <Sidebar
-      onCollapse={() => (phone ? setAboutFor(null) : setShowSidebar(false))}
-      withoutContents={phone}
+      onCollapse={() => (aboutFor !== null ? setAboutFor(null) : setShowSidebar(false))}
       library={inLibrary}
       documents={state.documents}
       notes={state.notes}
@@ -1991,19 +1995,7 @@ export function App() {
       onToggleTag={toggleTag}
       onClearTags={() => setSelectedTags([])}
       subject={subject}
-      headings={headings}
-      onGotoHeading={fromSheet((index) => {
-        gotoHeadingRef.current?.(index)
-        setPhoneTab('text')
-      })}
       openDocumentId={openDocument?.document_id ?? null}
-      outline={outline}
-      onGotoPage={fromSheet((page) => {
-        leavePage()
-        setGotoPage(page)
-        setGotoNonce((value) => value + 1)
-        toPaper()
-      })}
       related={related && related.key === subjectKey ? related.value : null}
       // What a text or a paper is tied to is, in focus, peeked at like any
       // other link out of it.
@@ -2019,14 +2011,10 @@ export function App() {
         focus ? showDocument(documentId, 1) : openDocumentById(documentId),
       )}
       onOpenSkill={fromSheet(() => openText({ kind: 'skill' }))}
-      onDeleteNote={
-        phone
-          ? async (noteId) => {
-              setAboutFor(null)
-              await deleteNote(noteId)
-            }
-          : deleteNote
-      }
+      onDeleteNote={async (noteId) => {
+        setAboutFor(null)
+        await deleteNote(noteId)
+      }}
       onSetDetails={async (documentId, details) => {
         await api.setDetails(documentId, details)
         await refreshState()
@@ -2040,6 +2028,38 @@ export function App() {
       onUndo={(change) => void undo(change)}
       onLoadChanges={async () => setChanges((await api.changes()).changes)}
     />
+  )
+
+  // At the side of a wide window: what the session is working with, and
+  // where the reader is in it.
+  const sessionPanel = (
+    <SessionPanel
+      texts={itemsOpen('text')}
+      papers={itemsOpen('paper')}
+      onPick={pickOpen}
+      onClose={closeOpen}
+      onOpenAnother={(kind) => openLibrary(kind === 'text' ? 'notes' : 'papers')}
+      onNewNote={() => void createNote()}
+      headings={showMain ? headings : []}
+      onGotoHeading={(index) => gotoHeadingRef.current?.(index)}
+      outline={outline}
+      page={pdfPage}
+      onGotoPage={(page) => {
+        leavePage()
+        setGotoPage(page)
+        setGotoNonce((value) => value + 1)
+        toPaper()
+      }}
+      onCollapse={() => setShowSidebar(false)}
+    >
+      <Related
+        related={related && related.key === subjectKey ? related.value : null}
+        subject={subject}
+        documents={state.documents}
+        onOpenNote={(noteId) => openText({ kind: 'note', noteId })}
+        onOpenPaper={(documentId) => openPaper(documentId)}
+      />
+    </SessionPanel>
   )
 
   return (
@@ -2167,19 +2187,25 @@ export function App() {
             </AboutSheet>
           )
         ) : showSidebar ? (
-          sidebar
+          // Over the library, the tags to narrow it by; beside what is open,
+          // what the session has open.
+          inLibrary ? (
+            sidebar
+          ) : (
+            sessionPanel
+          )
         ) : (
           <button
             type="button"
             class="rail rail-left"
             data-action="show-sidebar"
-            title={inLibrary ? 'Show the tag filters' : 'Show the panel about what is open'}
+            title={inLibrary ? 'Show the tag filters' : 'Show what is open in this session'}
             onClick={() => setShowSidebar(true)}
           >
             <span class="rail-mark">
               <BarIcon name="fold-right" />
             </span>
-            <span class="rail-label">{inLibrary ? 'Tags' : 'About'}</span>
+            <span class="rail-label">{inLibrary ? 'Tags' : 'Session'}</span>
           </button>
         )}
 
@@ -2269,13 +2295,11 @@ export function App() {
                       }
                 }
                 barEnd={
-                  phone ? (
-                    <InfoButton
-                      open={aboutFor === 'text'}
-                      label="About this text"
-                      onPress={() => setAboutFor(aboutFor === 'text' ? null : 'text')}
-                    />
-                  ) : undefined
+                  <InfoButton
+                    open={aboutFor === 'text'}
+                    label="About this text"
+                    onPress={() => setAboutFor(aboutFor === 'text' ? null : 'text')}
+                  />
                 }
                 onPlace={(position) => textPlaces.current.set(docKey, position)}
                 // Where it was left: stepped back to, or put back from under the library.
@@ -2306,6 +2330,11 @@ export function App() {
               </div>
             )}
             {!phone && openList === 'text' && listOfOpen('text')}
+            {!phone && aboutFor === 'text' && (
+              <AboutPopover label="About this text" onClose={() => setAboutFor(null)}>
+                {sidebar}
+              </AboutPopover>
+            )}
             {phone && contentsFor === 'text' && (
               <ContentsList
                 label="The headings of this text"
@@ -2413,6 +2442,16 @@ export function App() {
                       onPress: () => setOpenList(openList === 'paper' ? null : 'paper'),
                     }
               }
+              // In a wide window the way to what goes with the paper is on its bar.
+              barEnd={
+                phone ? undefined : (
+                  <InfoButton
+                    open={aboutFor === 'paper'}
+                    label="About this paper"
+                    onPress={() => setAboutFor(aboutFor === 'paper' ? null : 'paper')}
+                  />
+                )
+              }
               onJump={leavePage}
               inkNews={inkNews}
               onClose={() => {
@@ -2431,6 +2470,11 @@ export function App() {
               }}
             />
             {!phone && openList === 'paper' && listOfOpen('paper')}
+            {!phone && aboutFor === 'paper' && (
+              <AboutPopover label="About this paper" onClose={() => setAboutFor(null)}>
+                {sidebar}
+              </AboutPopover>
+            )}
             {phone && contentsFor === 'paper' && (
               <ContentsList
                 label="The sections of this paper"

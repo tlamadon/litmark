@@ -87,6 +87,31 @@ export function BarTitle(props: BarTitleProps) {
   )
 }
 
+/**
+ * What goes with the thing in a pane, let down under its bar in a wide
+ * window from the button at the bar's end: a press anywhere else, or Escape,
+ * puts it away.
+ */
+export function AboutPopover(props: { label: string; onClose: () => void; children: ComponentChildren }) {
+  const close = useRef(props.onClose)
+  close.current = props.onClose
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') close.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <>
+      <div class="open-list-backdrop" onClick={props.onClose} />
+      <div class="about-pop" role="dialog" aria-label={props.label}>
+        {props.children}
+      </div>
+    </>
+  )
+}
+
 /** The way to the panel about what is in the pane. */
 export function InfoButton(props: { open: boolean; label: string; onPress: () => void }) {
   return (

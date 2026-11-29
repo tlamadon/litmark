@@ -135,6 +135,8 @@ export interface PdfViewerProps {
    * the session: whether that list is down, and the press that lets it down.
    */
   openMenu?: { open: boolean; onPress: () => void }
+  /** Drawn near the end of the bar, before the way out: the way to what goes with the paper. */
+  barEnd?: ComponentChildren
 }
 
 /** One entry of a PDF's bookmarks: a section, and the page it starts on. */
@@ -725,6 +727,7 @@ export function PdfViewer(props: PdfViewerProps) {
           ))}
         <button
           type="button"
+          class="page-step"
           onClick={() => go(currentPage - 1)}
           disabled={currentPage <= 1}
           title="The page before"
@@ -752,6 +755,7 @@ export function PdfViewer(props: PdfViewerProps) {
         <span class="muted pdf-total">/ {total}</span>
         <button
           type="button"
+          class="page-step"
           onClick={() => go(currentPage + 1)}
           disabled={currentPage >= total}
           title="The next page"
@@ -867,6 +871,7 @@ export function PdfViewer(props: PdfViewerProps) {
             />
           </svg>
         </a>
+        {props.barEnd}
         {props.onClose && (
           <button
             type="button"

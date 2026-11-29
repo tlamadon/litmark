@@ -587,15 +587,38 @@ test('the library, what is open, and the panel about it', async (t) => {
       card.querySelector('strong')?.textContent,
       card.querySelector('.card-title')?.textContent ?? null,
     ])
-  const sections = () =>
+  const sectionsOf = (where) =>
     Object.fromEntries(
-      [...root.querySelectorAll('.sidebar section')]
+      [...root.querySelectorAll(`${where} section:not(.open-tree)`)]
         .filter((section) => section.querySelector('h3'))
         .map((section) => [
           section.querySelector('h3').textContent,
           [...section.querySelectorAll('li')].map((item) => item.textContent),
         ]),
     )
+  // What the thing on show is tied to: in the panel of the session, under what is open.
+  const sections = () => sectionsOf('.body > .session-panel')
+  // The one on show of a kind, in the panel of the session, and its contents under it.
+  const onShow = (kind) => {
+    const row = root.querySelector(`.session-panel .open-tree[data-kind="${kind}"] .open-rows > li.on`)
+    return row
+      ? [
+          row.querySelector('.open-row-label').textContent,
+          [...row.querySelectorAll('.toc li')].map((item) => item.textContent),
+        ]
+      : null
+  }
+  // What goes with the thing in a pane is let down from the end of its bar.
+  const about = async (pane) => {
+    click(root.querySelector(`${pane} [data-action="about"]`))
+    await settle(50)
+    return root.querySelector(`${pane} .about-pop`)
+  }
+  const putAway = async () => {
+    click(root.querySelector('.open-list-backdrop'))
+    await settle(20)
+    assert.equal(root.querySelector('.about-pop'), null)
+  }
 
   // The version running is in the top bar, with a mark beside it that leads
   // to the later release there is.
@@ -639,17 +662,25 @@ test('the library, what is open, and the panel about it', async (t) => {
   await settle()
   assert.equal(root.querySelector('.editor-bar .editor-title')?.textContent, 'How papers are summarized')
   assert.ok((root.querySelector('.cm-content')?.textContent ?? '').includes('Lead with the identification strategy.'))
-  assert.equal(root.querySelector('.sidebar .about strong')?.textContent, 'How papers are summarized')
-  assert.ok((root.querySelector('.sidebar .about')?.textContent ?? '').includes('Tell it in the chat'))
-  assert.deepEqual(sections(), { Contents: ['How to summarize a paper', 'Length'] })
+  // The panel at the side is the session's: what is open in it, and the
+  // contents of the one on show under it.
+  assert.equal(root.querySelector('.body > .sidebar .panel-head h3')?.textContent, 'Session')
+  assert.deepEqual(onShow('text'), ['How papers are summarized', ['How to summarize a paper', 'Length']])
+  assert.equal(root.querySelector('.body > .sidebar .about'), null, 'what a thing is called is said at the side')
+  assert.equal(root.querySelector('.body > .sidebar details.changes'), null)
+  // What goes with it is let down from the end of its own bar.
+  const skillAbout = await about('.main')
+  assert.equal(skillAbout?.querySelector('.about strong')?.textContent, 'How papers are summarized')
+  assert.ok((skillAbout.querySelector('.about')?.textContent ?? '').includes('Tell it in the chat'))
   // What it learned is on the record, named for what it is, with a way back.
-  click(root.querySelector('.sidebar details.changes summary'))
-  root.querySelector('.sidebar details.changes').open = true
-  root.querySelector('.sidebar details.changes').dispatchEvent(new window.Event('toggle'))
+  click(skillAbout.querySelector('details.changes summary'))
+  skillAbout.querySelector('details.changes').open = true
+  skillAbout.querySelector('details.changes').dispatchEvent(new window.Event('toggle'))
   await settle(100)
-  const learned = root.querySelector('.sidebar details.changes li')?.textContent ?? ''
+  const learned = root.querySelector('.about-pop details.changes li')?.textContent ?? ''
   assert.ok(learned.includes('how papers are summarized'), learned)
   assert.ok(learned.includes('Learned: lead with identification.') && learned.includes('Undo'), learned)
+  await putAway()
   click(root.querySelector('[data-action="library"]'))
   await settle(50)
 
@@ -698,11 +729,10 @@ test('the library, what is open, and the panel about it', async (t) => {
   const line = root.querySelector('.cm-content')?.textContent ?? ''
   assert.ok(line.includes('as Levinsohn and Petrin (2003) do.'), line)
 
-  // The panel is about the note: its headings, and the papers it is tied to.
-  assert.deepEqual(sections(), {
-    Contents: ['Welcome', 'What is missing'],
-    'Papers in this note': ['Olley & Pakes (1992)×2'],
-  })
+  // The note is the one on show in the panel, with its headings under it,
+  // and under what is open, the papers it is tied to.
+  assert.deepEqual(onShow('text'), ['Welcome', ['Welcome', 'What is missing']])
+  assert.deepEqual(sections(), { 'Papers in this note': ['Olley & Pakes (1992)×2'] })
 
   // ---- a click on the link opens the paper beside the note, under one line of header
   root
@@ -845,7 +875,9 @@ test('the library, what is open, and the panel about it', async (t) => {
 
   // ---- deleting is asked for, confirmed, and then the note is gone from the
   // page; the paper that was beside it is what is left, and the panel is about it.
-  click(root.querySelector('.sidebar [data-action="delete-note"]'))
+  const noteAbout = await about('.main')
+  assert.equal(noteAbout?.querySelector('.about strong')?.textContent, 'Welcome')
+  click(noteAbout.querySelector('[data-action="delete-note"]'))
   await settle(20)
   assert.ok(!window.requests.some((request) => request.startsWith('DELETE')), 'deleted unasked')
   assert.ok((root.querySelector('.entry-confirm')?.textContent ?? '').includes('Recent edits'))
@@ -853,7 +885,12 @@ test('the library, what is open, and the panel about it', async (t) => {
   await settle()
   assert.ok(window.requests.includes('DELETE /api/notes/welcome'), window.requests.join('\n'))
   assert.equal(root.querySelector('.cm-content'), null, 'the deleted note is still on the page')
-  assert.equal(root.querySelector('.sidebar .about strong')?.textContent, 'Olley & Pakes (1992)')
+  assert.equal(root.querySelector('.about-pop'), null, 'what went with the note outlived it')
+  assert.equal(onShow('text'), null)
+  assert.equal(onShow('paper')?.[0], 'Olley & Pakes (1992)')
+  const paperAbout = await about('aside.source')
+  assert.equal(paperAbout?.querySelector('.about strong')?.textContent, 'Olley & Pakes (1992)')
+  await putAway()
   assert.deepEqual(sections(), {
     'Notes about it': ['Welcome'],
     'Mentioned by': ['Levinsohn & Petrin (2003)'],

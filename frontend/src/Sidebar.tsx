@@ -1,11 +1,15 @@
 /**
- * The panel on the left: what goes with whatever is on screen.
+ * What goes with one thing that is open: what it is called and tagged, what
+ * can be done to it, and what it is tied to — the papers a note cites, the
+ * notes that cite a paper, the papers that mention each other. It is asked
+ * for from the thing's own bar: let down under it in a wide window, slid up
+ * as a sheet on a phone.
  *
- * The papers and notes themselves are in the library, which has the room for
- * them. This panel is about the one thing open: its table of contents, what
- * it is called and tagged, and what it is tied to — the papers a note cites,
- * the notes that cite a paper, the papers that mention each other. Over the
- * library, it holds the tags to narrow the papers by.
+ * Over the library, at its side, it holds the tags to narrow the papers by.
+ *
+ * The contents of what is open are not here. A pane has them under its own
+ * title on a phone, and the panel of the session has them in a wide window
+ * (see SessionPanel).
  */
 
 import { useState } from 'preact/hooks'
@@ -22,11 +26,8 @@ import type {
 import { ago } from './chat/ConversationMenu'
 import { describeOrigin } from './chat/describe'
 import { IngestionStatus } from './Library'
-import { renderMathText } from './markdown'
-import type { Heading } from './outline'
 import { BarIcon } from './PaneHead'
 import { nameOf } from './papers'
-import type { PdfOutlineItem } from './pdf/PdfViewer'
 import { TagFilter, TagInput } from './Tags'
 
 /** What the panel is about: the note or the paper in the main area. */
@@ -51,20 +52,10 @@ export interface SidebarProps {
   onClearTags: () => void
 
   subject: Subject
-  /** The headings of the text that is open. */
-  headings: Heading[]
-  onGotoHeading: (index: number) => void
-  /** The paper whose PDF is on show, and its own table of contents if it has one. */
+  /** The paper whose PDF is on show. */
   openDocumentId: string | null
-  outline: PdfOutlineItem[]
-  onGotoPage: (page: number) => void
   related: RelatedToNote | RelatedToPaper | null
 
-  /**
-   * Leave out the two tables of contents: where each pane has them under its
-   * own title, the panel is about the thing itself and what it is tied to.
-   */
-  withoutContents?: boolean
   /** Fold the panel away, to a strip at the edge that brings it back. */
   onCollapse: () => void
   onOpenNote: (noteId: string) => void
@@ -97,9 +88,6 @@ export function Sidebar(props: SidebarProps) {
       : undefined
   const note =
     subject?.kind === 'note' ? props.notes.find((item) => item.note_id === subject.noteId) : undefined
-  const onShow = props.openDocumentId
-    ? props.documents.find((document) => document.document_id === props.openDocumentId)
-    : undefined
 
   return (
     <nav class="sidebar" aria-label={props.library ? 'Filters' : 'About what is open'}>
@@ -149,40 +137,6 @@ export function Sidebar(props: SidebarProps) {
           )}
           {note && <NoteAbout key={note.note_id} note={note} onDelete={props.onDeleteNote} />}
           {paper && <PaperAbout key={paper.document_id} document={paper} {...props} />}
-
-          {!props.withoutContents && props.headings.length > 0 && (
-            <section>
-              <h3>Contents</h3>
-              <ul class="toc">
-                {props.headings.map((heading, index) => (
-                  <li key={`${heading.line}-${heading.text}`} style={{ '--depth': heading.level - 1 }}>
-                    <button
-                      type="button"
-                      onClick={() => props.onGotoHeading(index)}
-                      // Escaped, and nothing but its math drawn.
-                      dangerouslySetInnerHTML={{ __html: renderMathText(heading.text) }}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {!props.withoutContents && onShow && props.outline.length > 0 && (
-            <section>
-              <h3 title={onShow.display_title}>In the paper</h3>
-              <ul class="toc">
-                {props.outline.map((item, index) => (
-                  <li key={`${index}-${item.page}`} style={{ '--depth': item.level - 1 }}>
-                    <button type="button" onClick={() => props.onGotoPage(item.page)}>
-                      <span>{item.title}</span>
-                      <span class="muted">{item.page}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
 
           <Related {...props} />
         </>
@@ -365,7 +319,9 @@ function PaperAbout(props: SidebarProps & { document: DocumentRecord }) {
 }
 
 /** What the thing on screen is tied to, each a click away. */
-function Related(props: SidebarProps) {
+export function Related(
+  props: Pick<SidebarProps, 'related' | 'subject' | 'documents' | 'onOpenPaper' | 'onOpenNote'>,
+) {
   const related = props.related
   if (!related || !props.subject) return null
   const byId = new Map(props.documents.map((document) => [document.document_id, document]))

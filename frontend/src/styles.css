@@ -716,6 +716,165 @@ select {
   color: var(--ink);
 }
 
+/* ------------------------------------------------- the panel of the session */
+
+/* What is open in the session, of one kind: a row each, the one on show
+   picked out, with its own contents set in under it. */
+.open-tree .section-head {
+  align-items: center;
+  margin-bottom: 0.25rem;
+}
+
+.open-tree .section-head h3 {
+  margin: 0;
+}
+
+.open-tree .head-actions .link {
+  font-size: 0.76rem;
+  text-decoration: none;
+}
+
+.open-tree .head-actions .link:hover {
+  text-decoration: underline;
+}
+
+.open-tree > .muted {
+  margin: 0;
+}
+
+.open-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.open-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.open-row:hover {
+  background: var(--bg);
+}
+
+.open-rows > li.on > .open-row {
+  background: var(--accent-soft);
+}
+
+.open-row-name {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.2rem;
+  padding: 0.25rem 0.2rem 0.25rem 0.3rem;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 0.88rem;
+  line-height: 1.3;
+}
+
+.open-rows > li.on .open-row-name {
+  font-weight: 600;
+}
+
+/* Whether its contents are down: there only for the one that has them. */
+.open-row-mark {
+  flex: none;
+  width: 0.7rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.open-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way to close one is there when the pointer is on its row, and always
+   on the one on show — and always where there is no pointer to be on it. */
+.open-row-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-right: 0.15rem;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted-strong);
+  opacity: 0;
+}
+
+.open-row:hover .open-row-close,
+.open-rows > li.on .open-row-close,
+.open-row-close:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .open-row-close {
+    opacity: 1;
+  }
+}
+
+.open-row-close:hover {
+  background: var(--rule);
+  color: var(--ink);
+}
+
+/* Its contents hang from it: set in, on a rule that says whose they are. */
+.open-rows .toc {
+  margin: 0.2rem 0 0.4rem 0.6rem;
+  padding-left: 0.3rem;
+  border-left: 1px solid var(--rule);
+}
+
+/* Where the reader is in the paper. */
+.open-rows .toc li.on > button {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.open-rows .toc li.on > button .muted {
+  color: inherit;
+}
+
+/* What goes with the thing in a pane, let down from the end of its bar. */
+.about-pop {
+  position: absolute;
+  top: calc(var(--bar) - 3px);
+  right: 0.4rem;
+  z-index: 31;
+  width: min(22rem, calc(100% - 0.8rem));
+  max-height: min(75vh, 40rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(20, 16, 10, 0.18);
+}
+
+.about-pop > .sidebar {
+  min-width: 0;
+  padding: 0.75rem 0.85rem;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+
+/* It is under the button that says what it is. */
+.about-pop .panel-head {
+  display: none;
+}
+
 /* A folded panel leaves a strip at its own edge, which brings it back. */
 .body > .rail {
   flex: none;
@@ -1831,20 +1990,32 @@ button.tag:hover {
 /* Where the bar names the paper too — beside the other panes, in a wide
    window — the name is what the room is kept for, and what is only read goes
    sooner: each goes at the width where the name would be down to a word. */
-@container (max-width: 660px) {
+@container (max-width: 690px) {
   .shell:not(.phone) .pdf-bar .pdf-legend {
     display: none;
   }
 }
 
-@container (max-width: 590px) {
+@container (max-width: 620px) {
   .shell:not(.phone) .pdf-controls .zoom {
     display: none;
   }
 }
 
-@container (max-width: 545px) {
+@container (max-width: 575px) {
   .shell:not(.phone) .pdf-controls .pdf-total {
+    display: none;
+  }
+}
+
+/* Narrower than a paper is opened at unless it is dragged there, the name
+   goes, and the steps to the page before and after with it: the page is
+   still gone to by its number, by the overview, and by scrolling. What goes
+   with the paper, and the ways to save and to close it, are kept. */
+@container (max-width: 430px) {
+  .shell:not(.phone) .pdf-bar .bar-title,
+  .shell:not(.phone) .pdf-bar .pdf-title,
+  .shell:not(.phone) .pdf-controls .page-step {
     display: none;
   }
 }
@@ -4174,6 +4345,31 @@ button.turn-selection:hover {
   padding: 0;
   border-radius: 50%;
   color: var(--muted-strong);
+}
+
+/* On a bar in a wide window it is a button among the others there: their
+   size, and on as they are on. */
+.shell:not(.phone) .about-button {
+  width: var(--control);
+  min-width: 0;
+  height: var(--control);
+  padding: 0;
+  border-radius: 6px;
+}
+
+.shell:not(.phone) .about-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.shell:not(.phone) .about-button:hover {
+  color: var(--ink);
+}
+
+.shell:not(.phone) .about-button.active {
+  border-color: var(--rule);
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 
 .about-button.active {
