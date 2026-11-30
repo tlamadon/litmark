@@ -2319,8 +2319,12 @@ export function App() {
       }}
       onSetTags={(documentId, tags) => void changeTags(() => api.setTags(documentId, tags))}
       onSummarize={async (documentId) => {
-        const result = await api.summarize(documentId)
-        if (!result.queued) setInsertNotice(result.reason ?? 'No summary was queued.')
+        try {
+          const result = await api.summarize(documentId)
+          if (!result.queued) setInsertNotice(result.reason ?? 'No summary was queued.')
+        } catch (error) {
+          setInsertNotice(error instanceof Error ? error.message : 'No summary was queued.')
+        }
       }}
       onReextract={(documentId) => void api.reextract(documentId)}
       onUndo={(change) => void undo(change)}

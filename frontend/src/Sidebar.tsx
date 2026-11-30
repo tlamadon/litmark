@@ -137,8 +137,10 @@ export function Sidebar(props: SidebarProps) {
           )}
           {note && <NoteAbout key={note.note_id} note={note} onDelete={props.onDeleteNote} />}
           {paper && <PaperAbout key={paper.document_id} document={paper} {...props} />}
+          {paper && <PaperNotes document={paper} {...props} />}
 
-          <Related {...props} />
+          {/* A paper's notes are listed with its summary, just above. */}
+          <Related {...props} withoutNotes={paper !== undefined} />
         </>
       )}
 
@@ -318,9 +320,73 @@ function PaperAbout(props: SidebarProps & { document: DocumentRecord }) {
   )
 }
 
+/**
+ * What is written about a paper, each a click away: its summary first — or
+ * the way to have one written — and then the notes that cite or name it.
+ */
+function PaperNotes(props: SidebarProps & { document: DocumentRecord }) {
+  const { document } = props
+  const id = document.document_id
+  const notes = props.related && 'notes' in props.related ? props.related.notes : []
+  const summary = document.summary.status
+  // A summary can be asked for once the paper's text has been read.
+  const canWrite = document.extraction.status === 'ok' && (summary === 'none' || summary === 'failed')
+  return (
+    <section class="paper-notes">
+      <h3 title="The summary of this paper, and the notes that cite or name it">Notes on this paper</h3>
+      <ul class="related">
+        {(summary === 'ready' || summary === 'queued') && (
+          <li>
+            <button
+              type="button"
+              data-action="open-summary"
+              title="Open the summary of this paper beside it"
+              onClick={() => props.onOpenSummary(id)}
+            >
+              <span>Summary</span>
+              <span class="muted">{summary === 'queued' ? 'being written…' : 'open'}</span>
+            </button>
+          </li>
+        )}
+        {canWrite && (
+          <li>
+            <button
+              type="button"
+              data-action="write-summary"
+              title="Have the agent write the summary of this paper, and open it beside the paper as it arrives"
+              onClick={() => {
+                void props.onSummarize(id)
+                props.onOpenSummary(id)
+              }}
+            >
+              <span>Summary</span>
+              <span class="muted">{summary === 'failed' ? 'failed — write it again' : 'not written — write it'}</span>
+            </button>
+          </li>
+        )}
+        {notes.map((item) => (
+          <li key={item.note_id}>
+            <button type="button" title={item.title} onClick={() => props.onOpenNote(item.note_id)}>
+              <span>{item.title}</span>
+              <span class="muted">{item.count > 1 ? `×${item.count}` : ''}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {summary === 'unavailable' && (
+        <p class="muted">No summary can be written: this PDF has no text to read.</p>
+      )}
+      {notes.length === 0 && <p class="muted">No note cites or names it yet.</p>}
+    </section>
+  )
+}
+
 /** What the thing on screen is tied to, each a click away. */
 export function Related(
-  props: Pick<SidebarProps, 'related' | 'subject' | 'documents' | 'onOpenPaper' | 'onOpenNote'>,
+  props: Pick<SidebarProps, 'related' | 'subject' | 'documents' | 'onOpenPaper' | 'onOpenNote'> & {
+    /** Leave out the notes about a paper: where they are listed with its summary. */
+    withoutNotes?: boolean
+  },
 ) {
   const related = props.related
   if (!related || !props.subject) return null
@@ -364,7 +430,7 @@ export function Related(
   }
   return (
     <>
-      {related.notes.length > 0 && (
+      {related.notes.length > 0 && !props.withoutNotes && (
         <section>
           <h3 title="The notes that cite or name this paper">Notes about it</h3>
           <ul class="related">

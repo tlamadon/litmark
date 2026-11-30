@@ -644,6 +644,8 @@ test('the library, what is open, and the panel about it', async (t) => {
   routes.set('/api/notes/welcome', { ...ROUTES.get('/api/notes/welcome'), text })
   routes.set('/api/related?note', { papers: [{ document_id: 'doc-002', count: 2 }] })
   routes.set('/api/documents/doc-003/summary', { document_id: 'doc-003', text: '## Summary\n\nUses intermediate inputs.\n', revision: 'rev-3', status: 'ready' })
+  routes.set('/api/documents/doc-002/summary', { document_id: 'doc-002', text: '## Summary\n\nA dynamic model of the industry.\n', revision: 'rev-2', status: 'ready' })
+  routes.set('/api/documents/doc-002/summarize', { queued: true, reason: null })
   routes.set('/api/skills/summary', {
     name: 'summary',
     text: '# How to summarize a paper\n\nLead with the identification strategy.\n\n## Length\n\nAt most 120 words.\n',
@@ -1086,7 +1088,34 @@ test('the library, what is open, and the panel about it', async (t) => {
   assert.equal(onShow('paper')?.[0], 'Olley & Pakes (1992)')
   const paperAbout = await about('aside.source')
   assert.equal(paperAbout?.querySelector('.about strong')?.textContent, 'Olley & Pakes (1992)')
-  await putAway()
+  // With it, what is written about the paper: its summary first, then the
+  // notes that cite or name it — listed once, not again under what it is tied to.
+  const written = [...paperAbout.querySelectorAll('.paper-notes .related button')].map((row) => [
+    row.dataset.action ?? null,
+    row.querySelector('span').textContent,
+  ])
+  assert.equal(paperAbout.querySelector('.paper-notes h3')?.textContent, 'Notes on this paper')
+  assert.deepEqual(written.slice(1), [[null, 'Welcome']], JSON.stringify(written))
+  assert.equal(written[0][1], 'Summary')
+  assert.ok(['open-summary', 'write-summary'].includes(written[0][0]), written[0][0])
+  assert.ok(
+    ![...paperAbout.querySelectorAll('section:not(.paper-notes) h3')].some((h) => h.textContent === 'Notes about it'),
+    'the notes about the paper are listed twice',
+  )
+  // The summary is opened from there, beside the paper.
+  click(paperAbout.querySelector('.paper-notes .related button'))
+  await settle(300)
+  assert.equal(root.querySelector('.about-pop'), null, 'what goes with the paper stayed down')
+  assert.equal(root.querySelector('.editor-bar .editor-title')?.textContent, 'Summary — Olley & Pakes (1992)')
+  assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Olley & Pakes (1992)')
+  // And the texts put away again from the panel of the session, one after
+  // another — the one beside taking the place of the one closed — until the
+  // paper is what is left.
+  for (let left = 4; left > 0 && onShow('text') !== null; left -= 1) {
+    click(root.querySelector('.session-panel .open-tree[data-kind="text"] .open-rows > li.on .open-row-close'))
+    await settle(100)
+  }
+  assert.equal(onShow('text'), null)
   assert.deepEqual(sections(), {
     'Notes about it': ['Welcome'],
     'Mentioned by': ['Levinsohn & Petrin (2003)'],

@@ -5696,6 +5696,15 @@ button.import.filters.on {
   color: var(--accent);
 }
 
+/* What goes with a paper: its summary, and the notes that cite or name it. */
+.paper-notes .related button > .muted {
+  white-space: nowrap;
+}
+
+.paper-notes > .muted {
+  margin: 0.2rem 0.35rem 0;
+}
+
 /* What this is, at the head of the page of workspaces: its mark and its
    name; and beside them, under the mark of the place, the way to where it
    is kept. */
