@@ -44,6 +44,7 @@ import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
 import { newStrokeId, type InkTool, type Stroke } from './ink'
 import { BarIcon, BarTitle } from '../PaneHead'
 import { InkLayer, type InkMode } from './InkLayer'
+import { linkAt, linksOf, pointOf, type LinkAnnotation, type PageLink } from './links'
 import { Overview } from './Overview'
 import { markOfRange, runsOf } from './textMark'
 import { thumbWidth } from './thumbs'
@@ -156,6 +157,38 @@ export interface PdfOutlineItem {
 const MAX_OUTLINE_ITEMS = 150
 const MAX_OUTLINE_DEPTH = 3
 
+/** The page a destination is on, counted from one; null if it cannot be worked out. */
+async function pageOfDest(pdf: PDFDocumentProxy, dest: unknown): Promise<number | null> {
+  const target: unknown = Array.isArray(dest) ? dest[0] : null
+  if (typeof target === 'number') return target + 1
+  if (target && typeof target === 'object') {
+    return (await pdf.getPageIndex(target as Parameters<typeof pdf.getPageIndex>[0])) + 1
+  }
+  return null
+}
+
+/**
+ * Where a link within the paper leads: the page, and how far down it — from 0
+ * at its top to 1 at its foot — where the destination says. A destination
+ * known by a name is looked up first.
+ */
+async function placeOfDest(
+  pdf: PDFDocumentProxy,
+  dest: string | unknown[],
+): Promise<{ page: number; at: number | null } | null> {
+  const explicit = typeof dest === 'string' ? await pdf.getDestination(dest) : dest
+  if (!Array.isArray(explicit)) return null
+  const page = await pageOfDest(pdf, explicit)
+  if (page === null || page < 1 || page > pdf.numPages) return null
+  const point = pointOf(explicit)
+  if (!point) return { page, at: null }
+  // The point is in the PDF's coordinates: turned into the page as displayed.
+  const viewport = (await pdf.getPage(page)).getViewport({ scale: 1 })
+  const [, y] = viewport.convertToViewportPoint(point.x, point.y) as [number, number]
+  const at = y / viewport.height
+  return { page, at: Number.isFinite(at) ? Math.min(Math.max(at, 0), 1) : null }
+}
+
 /**
  * A PDF's bookmarks, flattened, each with the page it points at.
  *
@@ -171,11 +204,7 @@ async function readOutline(pdf: PDFDocumentProxy): Promise<PdfOutlineItem[]> {
       let page: number | null = null
       try {
         const dest = typeof node.dest === 'string' ? await pdf.getDestination(node.dest) : node.dest
-        const target: unknown = Array.isArray(dest) ? dest[0] : null
-        if (typeof target === 'number') page = target + 1
-        else if (target && typeof target === 'object') {
-          page = (await pdf.getPageIndex(target as Parameters<typeof pdf.getPageIndex>[0])) + 1
-        }
+        page = await pageOfDest(pdf, dest)
       } catch {
         page = null
       }
@@ -494,18 +523,27 @@ export function PdfViewer(props: PdfViewerProps) {
 
   // ------------------------------------------------------------- scrolling
 
-  const scrollToPage = useCallback((page: number, at: number | null = null) => {
-    const node = pageNodes.current.get(page)
-    const root = scroller.current
-    if (!node) return
-    if (at === null || !root) {
-      node.scrollIntoView({ block: 'start', behavior: 'auto' })
-      return
-    }
-    const box = node.getBoundingClientRect()
-    const view = root.getBoundingClientRect()
-    root.scrollTop += box.top + at * box.height - (view.top + view.height / 2)
-  }, [])
+  /**
+   * To a page: its top, or a place `at` down it. A passage is brought to the
+   * middle of the view; what a link of the paper leads to — a heading, an
+   * entry in the references — to near its top, to be read from there down.
+   */
+  const scrollToPage = useCallback(
+    (page: number, at: number | null = null, where: 'middle' | 'top' = 'middle') => {
+      const node = pageNodes.current.get(page)
+      const root = scroller.current
+      if (!node) return
+      if (at === null || !root) {
+        node.scrollIntoView({ block: 'start', behavior: 'auto' })
+        return
+      }
+      const box = node.getBoundingClientRect()
+      const view = root.getBoundingClientRect()
+      const lead = where === 'top' ? Math.min(72, view.height * 0.15) : view.height / 2
+      root.scrollTop += box.top + at * box.height - (view.top + lead)
+    },
+    [],
+  )
 
   useEffect(() => {
     const target = props.gotoPage
@@ -521,6 +559,27 @@ export function PdfViewer(props: PdfViewerProps) {
     setPageInput(String(clamped))
     window.setTimeout(() => scrollToPage(clamped), 30)
   }
+
+  // A link in the paper's own pages. One that leads elsewhere in the paper is
+  // a jump, so where the reader was can be gone back to; an address of the
+  // web opens beside this window, which is left as it is.
+  const onJump = useRef(props.onJump)
+  onJump.current = props.onJump
+  const follow = useCallback(
+    async (link: PageLink): Promise<void> => {
+      if (link.url) {
+        window.open(link.url, '_blank', 'noopener,noreferrer')
+        return
+      }
+      if (!pdf || link.dest === undefined) return
+      const place = await placeOfDest(pdf, link.dest).catch(() => null)
+      // A link to nowhere that can be found does nothing, rather than guess.
+      if (!place || !pageNodes.current.has(place.page)) return
+      onJump.current?.()
+      scrollToPage(place.page, place.at, 'top')
+    },
+    [pdf, scrollToPage],
+  )
 
   // ----------------------------------------------------------------- marks
 
@@ -1026,6 +1085,7 @@ export function PdfViewer(props: PdfViewerProps) {
                 onErase={ink.erase}
                 onActivateMark={props.onActivateMark}
                 onSelection={captureSelection}
+                onFollow={follow}
                 register={(node) => {
                   if (node) pageNodes.current.set(pageNumber, node)
                   else pageNodes.current.delete(pageNumber)
@@ -1073,6 +1133,8 @@ interface PdfPageProps {
   onErase: (ids: string[]) => void
   onActivateMark?: (referenceId: string) => void
   onSelection: (pageNumber: number, layer: HTMLDivElement | null) => void
+  /** A link of the paper's own was clicked: go where it leads. */
+  onFollow: (link: PageLink) => void
   register: (node: HTMLDivElement | null) => void
 }
 
@@ -1091,6 +1153,58 @@ function PdfPage(props: PdfPageProps) {
     props.register(host.current)
     return () => props.register(null)
   }, [])
+
+  // The links the paper has on this page, read when the page comes near the
+  // view. Where they are is kept as fractions of the page, so a zoom moves
+  // none of them.
+  const links = useRef<PageLink[]>([])
+  useEffect(() => {
+    links.current = []
+    if (!props.active) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const page = await props.pdf.getPage(props.pageNumber)
+        const viewport = page.getViewport({ scale: 1 })
+        const annotations = (await page.getAnnotations()) as LinkAnnotation[]
+        if (cancelled) return
+        links.current = linksOf(
+          annotations,
+          (rect) => viewport.convertToViewportRectangle(rect),
+          viewport.width,
+          viewport.height,
+        )
+      } catch {
+        // A page whose links cannot be read is read without them.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [props.pdf, props.pageNumber, props.active])
+
+  /** The link under the pointer, if it is one that a click there would follow. */
+  const linkUnder = (event: MouseEvent): PageLink | null => {
+    const page = host.current
+    if (!page || props.inkMode !== null || links.current.length === 0) return null
+    // A mark over the link is what is pressed, and has a press of its own.
+    const target = event.target
+    if (target instanceof Element && target.closest('.pdf-highlight, .pdf-placeholder')) return null
+    const box = page.getBoundingClientRect()
+    return linkAt(
+      links.current,
+      (event.clientX - box.left) / box.width,
+      (event.clientY - box.top) / box.height,
+    )
+  }
+  /** Said by the cursor, and for an address of the web by where it leads. */
+  const showLink = (link: PageLink | null): void => {
+    const page = host.current
+    if (!page) return
+    page.classList.toggle('over-link', link !== null)
+    const title = link?.url ?? ''
+    if (page.title !== title) page.title = title
+  }
 
   // Not near the view: drop the bitmap. The sized placeholder keeps the
   // layout, and the scrollbar, exactly as they were.
@@ -1188,6 +1302,16 @@ function PdfPage(props: PdfPageProps) {
       }}
       onMouseUp={() => props.onSelection(props.pageNumber, textLayer.current)}
       onTouchEnd={() => props.onSelection(props.pageNumber, textLayer.current)}
+      onMouseMove={(event) => showLink(linkUnder(event))}
+      onMouseLeave={() => showLink(null)}
+      onClick={(event) => {
+        // A drag over a link selects its words, and is not a click on it.
+        if (event.button !== 0 || !(window.getSelection()?.isCollapsed ?? true)) return
+        const link = linkUnder(event)
+        if (!link) return
+        showLink(null)
+        props.onFollow(link)
+      }}
     >
       <div class="pdf-surface" ref={surface} />
       <div class="pdf-text-layer" ref={textLayer} />

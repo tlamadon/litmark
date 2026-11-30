@@ -2585,6 +2585,13 @@ button.tag:hover {
   background: var(--highlight);
 }
 
+/* Over a link of the paper's own — a citation, "Appendix B", an address — the
+   cursor says a click goes somewhere. The words are still selected by a drag. */
+.pdf-page.over-link,
+.pdf-page.over-link .pdf-text-layer :is(span, br) {
+  cursor: pointer;
+}
+
 /* ------------------------------------------------------------------- chat */
 
 .chat-drawer {

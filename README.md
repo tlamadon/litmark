@@ -670,8 +670,7 @@ mind. A click does not open the Markdown under it, and a click on a citation
 opens the paper at the cited passage. To change the text, **double-click** it
 — editing starts with the cursor where you clicked — or press **Edit**.
 **Escape**, or **Read**, goes back. A note you have just created opens ready
-to be written in, and inserting a reference from the paper switches to editing
-by itself, with the cursor after what was inserted.
+to be written in.
 
 Editing is live preview over the real Markdown: syntax is revealed around the
 cursor and hidden elsewhere, and **Source** shows the whole text raw.
@@ -782,6 +781,20 @@ So there the same actions come as a bar along the bottom instead, with buttons
 a thumb can press: **✦ Ask**, **Comment**, **Highlight**, and **×** to put it
 away.
 It appears once the selection stops changing, and stays while you scroll.
+
+### The paper's own links
+
+A paper typeset with links has them here too. Click a citation and you are at
+its entry in the references; click "Appendix B", an equation's number or a
+footnote's mark and you are there, with what it leads to near the top of the
+view. It is a jump like any other, so the **←** in the paper's bar takes you
+back to the page you were reading. An address of the web opens in a new tab;
+hold the pointer over it to see where it leads.
+
+The cursor turns to a hand over a link. The words of one are still selected
+by dragging over them — to ask about, comment on or highlight — and a link
+under one of your own marks gives way to the mark. Links are not followed
+while the pen is out.
 
 ## Drawing on a paper
 
