@@ -2255,6 +2255,8 @@ export function App() {
       stream={stream}
       agent={state.agent}
       documents={state.documents}
+      paperShown={openDocument?.document_id ?? null}
+      papersOpen={papersOpen}
       notes={state.notes}
       changes={changes}
       context={context}

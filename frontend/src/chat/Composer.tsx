@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import type { AgentStatus, DocumentRecord, DownloadMode, MessageContext } from '../api'
+import { openFirst } from '../papers'
 import { MicButton, stopDictation } from '../speech'
 import { AgentMenu, type AgentChoice } from './AgentMenu'
 import { shorten, type Names } from './describe'
@@ -17,6 +18,10 @@ import { shorten, type Names } from './describe'
 export interface ComposerProps {
   agent: AgentStatus
   documents: DocumentRecord[]
+  /** The paper on screen in the workspace, if one is. */
+  paperShown?: string | null
+  /** The papers open in the workspace, the one on screen among them. */
+  papersOpen?: readonly string[]
   names: Names
   context: MessageContext
   draft: string
@@ -43,6 +48,7 @@ export interface ComposerProps {
 
 /** Past this many attached papers, the chips give way to a count. */
 const MANY_PAPERS = 4
+const NONE_OPEN: readonly string[] = []
 
 export function Composer(props: ComposerProps) {
   const { context } = props
@@ -196,6 +202,8 @@ export function Composer(props: ComposerProps) {
       {picking && (
         <PaperPicker
           documents={props.documents}
+          shown={props.paperShown ?? null}
+          open={props.papersOpen ?? NONE_OPEN}
           attached={attached}
           onToggle={toggle}
           onAttach={(ids) =>
@@ -285,12 +293,17 @@ export function Composer(props: ComposerProps) {
 
 function PaperPicker({
   documents,
+  shown: onScreen,
+  open,
   attached,
   onToggle,
   onAttach,
   onClose,
 }: {
   documents: DocumentRecord[]
+  /** The paper on screen, and the papers open in the workspace. */
+  shown: string | null
+  open: readonly string[]
   attached: string[]
   onToggle: (id: string) => void
   onAttach: (ids: string[]) => void
@@ -299,17 +312,23 @@ function PaperPicker({
   const [filter, setFilter] = useState('')
   const search = useRef<HTMLInputElement | null>(null)
   useEffect(() => search.current?.focus(), [])
+  // The paper being read is the one most often meant: it is first, and said
+  // to be the one on screen; then the others open in the workspace.
+  const ordered = useMemo(
+    () => openFirst(documents, onScreen ? [onScreen, ...open] : open),
+    [documents, onScreen, open],
+  )
   const shown = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
-    if (words.length === 0) return documents
-    return documents.filter((document) => {
+    if (words.length === 0) return ordered
+    return ordered.filter((document) => {
       // A tag is a way to say "these papers": typing one gathers them.
       const hay = `${document.display_title} ${document.authors ?? ''} ${document.year ?? ''} ${
         document.original_filename
       } ${document.tags.join(' ')}`.toLowerCase()
       return words.every((word) => hay.includes(word))
     })
-  }, [documents, filter])
+  }, [ordered, filter])
 
   return (
     <div
@@ -331,18 +350,37 @@ function PaperPicker({
       <ul>
         {shown.map((document) => {
           const on = attached.includes(document.document_id)
+          const where =
+            document.document_id === onScreen
+              ? 'shown'
+              : open.includes(document.document_id)
+                ? 'open'
+                : null
           return (
             <li key={document.document_id}>
               <button
                 type="button"
-                class={on ? 'paper on' : 'paper'}
+                class={['paper', on ? 'on' : '', where ?? ''].filter(Boolean).join(' ')}
                 aria-pressed={on}
+                data-where={where ?? undefined}
                 onClick={() => onToggle(document.document_id)}
               >
                 <span class="check" aria-hidden="true">
                   {on ? '✓' : ''}
                 </span>
                 <span class="paper-title">{document.display_title}</span>
+                {where && (
+                  <span
+                    class="paper-where"
+                    title={
+                      where === 'shown'
+                        ? 'The paper on screen in this workspace'
+                        : 'Open in this workspace'
+                    }
+                  >
+                    {where === 'shown' ? 'on screen' : 'open'}
+                  </span>
+                )}
                 <span class="muted">
                   {[document.authors, document.year, ...document.tags].filter(Boolean).join(' · ')}
                 </span>

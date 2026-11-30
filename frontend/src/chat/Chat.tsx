@@ -40,6 +40,9 @@ export interface ChatProps {
   stream: EventStream | null
   agent: AgentStatus
   documents: DocumentRecord[]
+  /** The paper on screen in the workspace, and the papers open in it: offered first to attach. */
+  paperShown?: string | null
+  papersOpen?: readonly string[]
   notes: NoteSummary[]
   changes: ChangeRecord[]
   context: MessageContext
@@ -391,6 +394,8 @@ export function Chat(props: ChatProps) {
         folding={props.bare}
         agent={props.agent}
         documents={props.documents}
+        paperShown={props.paperShown}
+        papersOpen={props.papersOpen}
         names={names}
         context={props.context}
         draft={draft}

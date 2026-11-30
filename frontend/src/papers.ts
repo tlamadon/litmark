@@ -24,6 +24,28 @@ export function nameOf(record: PaperRecord | undefined | null): string | null {
   return record ? (record.label ?? record.display_title) : null
 }
 
+/**
+ * The papers with the ones that are open put first, in the order given —
+ * the one on screen, then the others open in the workspace — and the rest
+ * after them as they were. Where a paper is picked from a list, the one
+ * being read is most often the one wanted, and should not have to be looked for.
+ */
+export function openFirst<T extends { document_id: string }>(
+  documents: readonly T[],
+  open: readonly string[],
+): T[] {
+  const byId = new Map(documents.map((document) => [document.document_id, document]))
+  const first: T[] = []
+  const taken = new Set<string>()
+  for (const id of open) {
+    const document = byId.get(id)
+    if (!document || taken.has(id)) continue
+    first.push(document)
+    taken.add(id)
+  }
+  return [...first, ...documents.filter((document) => !taken.has(document.document_id))]
+}
+
 const listed = new WeakMap<readonly PaperRecord[], KnownPaper[]>()
 
 /**

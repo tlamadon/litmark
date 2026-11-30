@@ -207,6 +207,11 @@ since you looked — and renames, exports, or deletes the current one.
 this workspace's, and no longer the other's. A conversation is named for
 the first thing asked in it.
 
+**＋ Paper**, over the message box, attaches a paper to the next question. The
+paper on screen is first in its list, marked *on screen*, then the others open
+in the workspace, marked *open*, then the rest of the library; typing narrows
+all of them, in that order.
+
 Each conversation keeps its own thread with the agent, so coming back to one
 next week carries on where it stopped. If the agent's saved session can no
 longer be reopened (the project moved, or another machine opened it), the next

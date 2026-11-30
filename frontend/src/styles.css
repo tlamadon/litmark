@@ -3710,7 +3710,7 @@ button.tag:hover {
 
 .paper-picker .paper {
   display: grid;
-  grid-template-columns: 1rem 1fr;
+  grid-template-columns: 1rem 1fr auto;
   column-gap: 0.3rem;
   width: 100%;
   text-align: left;
@@ -3730,8 +3730,32 @@ button.tag:hover {
 }
 
 .paper-picker .paper .muted {
-  grid-column: 2;
+  grid-column: 2 / -1;
   font-size: 0.74rem;
+}
+
+/* The papers open in the workspace come first, and say so at the end of
+   their line: the one on screen in the accent, the others quietly. */
+.paper-picker .paper-where {
+  align-self: center;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--muted-strong);
+  font-size: 0.68rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.paper-picker .paper.shown .paper-where {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.paper-picker .paper.shown .paper-title {
+  font-weight: 600;
 }
 
 .paper-picker .paper-title {
