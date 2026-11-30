@@ -5642,6 +5642,60 @@ button.import.filters.on {
   padding: 0.5rem;
 }
 
+/* ---------------------------------------------------------------- layouts */
+
+/* How much is on screen at once, chosen from a menu: its button says which. */
+.layout-wrap {
+  position: relative;
+  flex: none;
+}
+
+.layout-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted-strong);
+}
+
+.layout-button:hover,
+.layout-button.active {
+  color: var(--ink);
+}
+
+.layout-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 45;
+  width: min(21rem, calc(100vw - 1rem));
+  padding: 0.35rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(20, 16, 10, 0.18);
+  font-size: 0.9rem;
+}
+
+.layout-menu .menu-item.on {
+  background: var(--accent-soft);
+}
+
+.layout-menu .menu-label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.layout-menu .menu-label svg {
+  flex: none;
+  color: var(--muted-strong);
+}
+
+.layout-menu .menu-item.on .menu-label svg {
+  color: var(--accent);
+}
+
 /* What this is, at the head of the page of workspaces: its mark and its
    name; and beside them, under the mark of the place, the way to where it
    is kept. */

@@ -14,9 +14,7 @@ import {
   MAX_PEEKS,
   peeked,
   peekKey,
-  rememberFocus,
   steppedBack,
-  storedFocus,
 } from './bundle/peeks.mjs'
 
 const paper = (documentId, page = 1) => ({ kind: 'paper', documentId, page, reference: null })
@@ -76,30 +74,4 @@ test('asking for a peek leaves the peeks there were as they were', () => {
   const after = peeked(before, paper('doc-001'))
   assert.equal(before.length, 1)
   assert.equal(after.length, 2)
-})
-
-test('whether a window is in focus is kept, and off is the way it starts', () => {
-  const kept = new Map()
-  const storage = {
-    getItem: (key) => kept.get(key) ?? null,
-    setItem: (key, value) => kept.set(key, value),
-    removeItem: (key) => kept.delete(key),
-  }
-  assert.equal(storedFocus(storage), false)
-  rememberFocus(storage, true)
-  assert.equal(storedFocus(storage), true)
-  rememberFocus(storage, false)
-  assert.equal(storedFocus(storage), false)
-  assert.equal(kept.size, 0)
-})
-
-test('storage that is refused leaves the usual layout', () => {
-  const refused = () => {
-    throw new Error('refused')
-  }
-  const storage = { getItem: refused, setItem: refused, removeItem: refused }
-  assert.equal(storedFocus(storage), false)
-  assert.doesNotThrow(() => rememberFocus(storage, true))
-  assert.equal(storedFocus(null), false)
-  assert.doesNotThrow(() => rememberFocus(null, true))
 })

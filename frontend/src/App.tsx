@@ -43,12 +43,11 @@ import { renderMathText } from './markdown'
 import { headingsOf } from './outline'
 import { AboutPopover, BarIcon, ContentsList, InfoButton, PaneHead, PaneTitle } from './PaneHead'
 import { PeekDialog, PeekText } from './Peek'
-import { peeked, rememberFocus, steppedBack, storedFocus, type Peek } from './peeks'
+import { peeked, steppedBack, type Peek } from './peeks'
 import { nameOf, papersOf } from './papers'
 import {
   AboutSheet,
   EmptyPane,
-  FocusButton,
   OpenList,
   PhoneBar,
   PhoneTop,
@@ -56,16 +55,17 @@ import {
   useWidths,
   useTyping,
 } from './Phone'
-import { DuoButton, SeatStrip, SeatTabs } from './Duo'
+import { LayoutMenu, SeatStrip, SeatTabs } from './Duo'
 import { Brand, Home, HomeButton, WorkspaceName, type WorkspaceFacts } from './Home'
 import {
   broughtBack,
   putAway,
-  rememberDuo,
-  ROOM_FOR_THREE_QUERY,
+  rememberLayout,
   seated as seatedPanes,
-  storedDuo,
+  seatsIn,
+  storedLayout,
   touched,
+  type Layout,
   type Seat,
 } from './seats'
 import {
@@ -217,19 +217,6 @@ function storedSourceShare(): number {
   return SOURCE_DEFAULT_SHARE
 }
 
-/** Whether the window answers to a media query, kept up as it is resized. */
-function useMedia(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
-  useEffect(() => {
-    const media = window.matchMedia(query)
-    const onChange = (): void => setMatches(media.matches)
-    onChange()
-    media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
-  }, [query])
-  return matches
-}
-
 /** This window's own storage, where it is let have any. */
 function localStore(): Storage | null {
   try {
@@ -321,17 +308,30 @@ export function App() {
   // A phone shows one pane at a time. Which one is this window's own business:
   // the same session is open on a wide window too, where there are no tabs.
   const widths = useWidths(NARROW_QUERY)
-  // Focus, an experiment (see `peeks.ts`): one pane at a time whatever the
-  // width of the window, and a link opened over what is being read — a peek —
-  // rather than in its place. This window's own business, like its widths.
-  const [focus, setFocus] = useState(() => storedFocus(localStore()))
+  // How much is on screen at once (see `seats.ts`): one thing, two panes,
+  // three, or all three with the panel at their side. This window's own
+  // business, like its widths.
+  const [layout, setLayout] = useState<Layout>(() => storedLayout(localStore()))
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
+  const pickLayout = useCallback((next: Layout): void => {
+    rememberLayout(localStore(), next)
+    setLayout(next)
+    // A layout chosen is asked for whole: a pane put away by hand in the one
+    // before is not still away in this one.
+    setAway(new Set())
+  }, [])
+  // Uno is focus (see `peeks.ts`): one pane at a time whatever the width of
+  // the window, and a link opened over what is being read — a peek — rather
+  // than in its place.
+  const focus = layout === 'uno'
   const focusRef = useRef(focus)
   focusRef.current = focus
+  // On a phone there is one pane in any layout: what is chosen there is only
+  // whether a link opens over what is read.
   const toggleFocus = useCallback((): void => {
-    const next = !focusRef.current
-    rememberFocus(localStore(), next)
-    setFocus(next)
-  }, [])
+    pickLayout(layoutRef.current === 'uno' ? 'full' : 'uno')
+  }, [pickLayout])
   // The peeks, in the order they were come to: the last is the one on show.
   const [peeks, setPeeks] = useState<readonly Peek[]>([])
   // Bumped with each peek, so a paper already peeked at goes to the new page.
@@ -346,20 +346,11 @@ export function App() {
   // In focus a wide window is laid out as a phone is: one pane, and the bar
   // along the bottom to go between them.
   const phone = widths.phone || focus
-  // Duo, an experiment (see `seats.ts`): two panes at a time in a window that
-  // is not wide — the one worked in stays, and what is asked for from it
-  // takes the other seat. This window's own business too.
-  const [duo, setDuo] = useState(() => storedDuo(localStore()))
-  const duoRef = useRef(duo)
-  duoRef.current = duo
-  const toggleDuo = useCallback((): void => {
-    const next = !duoRef.current
-    rememberDuo(localStore(), next)
-    setDuo(next)
-  }, [])
-  const roomForThree = useMedia(ROOM_FOR_THREE_QUERY)
-  // Where there are tabs — a phone, focus — or room for all three, it stands aside.
-  const duoOn = duo && !phone && !roomForThree
+  // Duo and Trio seat the panes: two at a time, or three, sharing the width
+  // evenly — the one worked in stays, and what is asked for from it takes
+  // another seat. Not where there are tabs: a phone, focus.
+  const seatCount = phone ? null : seatsIn(layout)
+  const duoOn = seatCount !== null
   // The panes in the order they were last worked in, and those put away by hand.
   const [recent, setRecent] = useState<readonly Seat[]>([])
   const [away, setAway] = useState<ReadonlySet<Seat>>(new Set())
@@ -1839,7 +1830,8 @@ export function App() {
     ...(openDocument !== null ? (['paper'] as const) : []),
     'chat',
   ]
-  const seats = duoOn && !underLibrary ? seatedPanes(present, away, recent) : null
+  const seats =
+    seatCount !== null && !underLibrary ? seatedPanes(present, away, recent, seatCount) : null
   const chatShown = seats ? seats.includes('chat') : showChat
   const looking = (phone ? pane === 'chat' || peek?.kind === 'chat' : chatShown)
     ? conversationId
@@ -2483,6 +2475,8 @@ export function App() {
           // server has been updated beneath it.
           version={<Version connected={connected} />}
           focus={{ on: focus, toggle: toggleFocus }}
+          // In a window wide enough for more, the way to choose more.
+          layout={widths.phone ? undefined : <LayoutMenu layout={layout} onPick={pickLayout} />}
         />
       ) : (
       <header class="topbar">
@@ -2514,8 +2508,7 @@ export function App() {
             }}
           />
         )}
-        <DuoButton on={duo} toggle={toggleDuo} standsAside={duo && !duoOn} />
-        <FocusButton on={focus} toggle={toggleFocus} label />
+        <LayoutMenu layout={layout} onPick={pickLayout} />
         {!connected && <span class="badge warn">Reconnecting…</span>}
         {syncStatus}
         {agentBadge}

@@ -1,9 +1,15 @@
 /**
- * Duo, apart from how it is drawn: an experiment in how a window that is not
- * wide is shared between the text, the paper and the chat.
+ * How a window is shared between the text, the paper and the chat, apart from
+ * how it is drawn.
  *
- * Three panes across a laptop's screen are three narrow ones. With Duo on,
- * the window has two seats, and the three take turns in them. Who gives way
+ * The reader chooses a layout by how much is on screen at once. Uno is one
+ * thing at a time, and a link opened over it (focus: see `peeks.ts`). Duo and
+ * Trio give the panes two seats or three, shared evenly, with the panel of
+ * the session laid over them when it is asked for. Full is all three with
+ * that panel set at their side, and widths the reader drags.
+ *
+ * Three panes across a laptop's screen are three narrow ones. In Duo the
+ * window has two seats, and the three take turns in them. Who gives way
  * is not asked of the reader: the pane being worked in stays, and whatever is
  * summoned from it — the paper a citation names, the chat a passage is asked
  * about in, the note an answer links to — takes the other seat. The one that
@@ -26,11 +32,18 @@ export const SEAT_ORDER: readonly Seat[] = ['text', 'paper', 'chat']
 /** How many are seated at once. */
 export const SEATS = 2
 
+/** The layouts, from the least on screen at once to the most. */
+export type Layout = 'uno' | 'duo' | 'trio' | 'full'
+export const LAYOUTS: readonly Layout[] = ['uno', 'duo', 'trio', 'full']
+
 /**
- * The window is wide enough for all three side by side: Duo has nothing to
- * do there, and stands aside.
+ * How many panes a layout seats at once, where it is one that seats them:
+ * shared evenly, the one put out left as a strip. Uno and Full are not — one
+ * is the single pane of focus, the other the panes at widths of their own.
  */
-export const ROOM_FOR_THREE_QUERY = '(min-width: 1700px)'
+export function seatsIn(layout: Layout): number | null {
+  return layout === 'duo' ? 2 : layout === 'trio' ? 3 : null
+}
 
 /**
  * The panes in the order they were last worked in, the latest first, after
@@ -87,24 +100,35 @@ export function broughtBack(away: ReadonlySet<Seat>, seat: Seat): ReadonlySet<Se
   return new Set([...away].filter((other) => other !== seat))
 }
 
+const LAYOUT_KEY = 'litmark:layout'
+// What a window remembered before there was a choice of four: two switches.
+const FOCUS_KEY = 'litmark:focus'
 const DUO_KEY = 'litmark:duo'
 
-/** Whether this window was last left in Duo. Its own business, like its widths. */
-export function storedDuo(storage: Pick<Storage, 'getItem'> | null): boolean {
+/**
+ * The layout this window was last left in. Its own business, like its widths.
+ * One that only remembers the switches there used to be is in what they said.
+ */
+export function storedLayout(storage: Pick<Storage, 'getItem'> | null): Layout {
   try {
-    return storage?.getItem(DUO_KEY) === '1'
+    const kept = storage?.getItem(LAYOUT_KEY)
+    if (kept && (LAYOUTS as readonly string[]).includes(kept)) return kept as Layout
+    if (storage?.getItem(FOCUS_KEY) === '1') return 'uno'
+    if (storage?.getItem(DUO_KEY) === '1') return 'duo'
   } catch {
-    return false // Storage can be refused; the usual layout stands.
+    /* Storage can be refused; the usual layout stands. */
   }
+  return 'full'
 }
 
-export function rememberDuo(
+export function rememberLayout(
   storage: Pick<Storage, 'setItem' | 'removeItem'> | null,
-  duo: boolean,
+  layout: Layout,
 ): void {
   try {
-    if (duo) storage?.setItem(DUO_KEY, '1')
-    else storage?.removeItem(DUO_KEY)
+    storage?.setItem(LAYOUT_KEY, layout)
+    storage?.removeItem(FOCUS_KEY)
+    storage?.removeItem(DUO_KEY)
   } catch {
     /* it holds for this visit */
   }

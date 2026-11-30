@@ -139,6 +139,12 @@ export interface PhoneTopProps {
    * way to turn it on and off. An experiment: see `peeks.ts`.
    */
   focus: { on: boolean; toggle: () => void }
+  /**
+   * The menu of layouts, where the window is wide enough for more than one
+   * pane and is in the layout of one by choice: given, it stands in for the
+   * switch above, being the way to the others.
+   */
+  layout?: ComponentChildren
 }
 
 /**
@@ -157,7 +163,7 @@ export function PhoneTop(props: PhoneTopProps) {
         </span>
       )}
       {props.version}
-      <FocusButton {...props.focus} />
+      {props.layout ?? <FocusButton {...props.focus} />}
     </header>
   )
 }

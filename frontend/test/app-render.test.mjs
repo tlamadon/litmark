@@ -1584,7 +1584,7 @@ test('on a phone: the workspace named at the top, one pane at a time, and a bar 
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 
-test('Duo: two panes at a time, the one worked in kept, and the one that steps out left as a strip', async (t) => {
+test('the layouts: Duo seats two, the one worked in kept; Trio three; Full the panel beside; Uno one', async (t) => {
   // A workspace with a note and a paper open in it: with the chat, three panes.
   const working = {
     ...WORKSPACE,
@@ -1615,13 +1615,39 @@ test('Duo: two panes at a time, the one worked in kept, and the one that steps o
   const strips = () => [...root.querySelectorAll('.body > .seat-strip')].map((strip) => strip.dataset.action)
   const lit = () => [...root.querySelectorAll('.seat-tab.on')].map((tab) => tab.dataset.seat)
 
-  // As it was: the three side by side, and nothing of Duo but its switch.
+  /** Choose a layout from the menu in the top bar. */
+  const layoutOf = (within) => within.querySelector('.topbar [data-action="layout"]')?.dataset.layout ?? null
+  const pickLayout = async (layout, within = root, view = window) => {
+    const press = (node) => node.dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
+    press(within.querySelector('.topbar [data-action="layout"]'))
+    await settle(20)
+    press(within.querySelector(`.topbar .layout-menu [data-layout="${layout}"]`))
+    await settle()
+    assert.equal(within.querySelector('.layout-menu'), null, 'the menu stayed down')
+    assert.equal(layoutOf(within), layout)
+  }
+
+  // The way a window starts: all three side by side, the panel of the
+  // session at their side, and one button that says so — no switches.
+  assert.equal(layoutOf(root), 'full')
+  assert.equal(root.querySelector('[data-action="duo"], [data-action="focus"]'), null)
   assert.deepEqual(seated(), ['text', 'paper', 'chat'])
   assert.equal(root.querySelector('.seat-tabs'), null)
   assert.ok(root.querySelector('.body > .session-panel'), 'the panel of the session is not beside the panes')
+  click(root.querySelector('.topbar [data-action="layout"]'))
+  await settle(20)
+  assert.deepEqual(
+    [...root.querySelectorAll('.layout-menu .menu-item')].map((item) => [
+      item.dataset.layout,
+      item.getAttribute('aria-checked'),
+    ]),
+    [['uno', 'false'], ['duo', 'false'], ['trio', 'false'], ['full', 'true']],
+  )
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await settle(20)
+  assert.equal(root.querySelector('.layout-menu'), null)
 
-  click(root.querySelector('[data-action="duo"]'))
-  await settle()
+  await pickLayout('duo')
   assert.ok(root.querySelector('.shell').classList.contains('seats'))
   // Two are seated; the third is kept, out of sight, and has left a strip.
   assert.deepEqual(seated(), ['text', 'paper'])
@@ -1682,21 +1708,65 @@ test('Duo: two panes at a time, the one worked in kept, and the one that steps o
   await settle()
   assert.deepEqual(seated(), ['text', 'paper'])
 
-  // Turned off, the three are side by side again.
-  click(root.querySelector('[data-action="duo"]'))
+  // Trio seats all three, evenly: no edges to drag, the panel still laid
+  // over them from its strip — and a pane can still be put away by hand.
+  await pickLayout('trio')
+  assert.ok(root.querySelector('.shell').classList.contains('seats'))
+  assert.deepEqual(seated(), ['text', 'paper', 'chat'])
+  assert.deepEqual(strips(), [])
+  assert.deepEqual(lit(), ['text', 'paper', 'chat'])
+  assert.equal(root.querySelector('.chat-splitter, .source-splitter'), null)
+  assert.equal(root.querySelector('.body > .session-panel'), null)
+  click(root.querySelector('.seat-tab[data-seat="chat"]'))
+  await settle()
+  assert.deepEqual(seated(), ['text', 'paper'])
+  assert.deepEqual(strips(), ['show-chat'])
+  click(root.querySelector('[data-action="show-chat"]'))
   await settle()
   assert.deepEqual(seated(), ['text', 'paper', 'chat'])
-  assert.equal(root.querySelector('.seat-strip'), null)
 
-  // Where there is room for all three it stands aside, on or not.
+  // Full: the three side by side at widths of their own, and the panel beside them.
+  await pickLayout('full')
+  assert.equal(root.querySelector('.shell').classList.contains('seats'), false)
+  assert.deepEqual(seated(), ['text', 'paper', 'chat'])
+  assert.equal(root.querySelector('.seat-strip'), null)
+  assert.equal(root.querySelector('.seat-tabs'), null)
+  assert.ok(root.querySelector('.body > .session-panel') && root.querySelector('.chat-splitter'))
+
+  // Uno is one thing at a time, in a window of any width: the bar along the
+  // bottom to go between them, and the menu still there to choose more.
+  await pickLayout('uno')
+  const shell = root.querySelector('.shell')
+  assert.ok(shell.classList.contains('phone') && shell.classList.contains('focus'), shell.className)
+  assert.ok(root.querySelector('.phone-bar'))
+  assert.equal(root.querySelectorAll('.body > .pane.on').length, 1)
+  assert.equal(root.querySelector('.topbar [data-action="focus"]'), null, 'a switch stands where the menu should')
+  await pickLayout('duo')
+  assert.equal(root.querySelector('.shell').classList.contains('phone'), false)
+  // Two again: the chat, worked in latest, and one of the others.
+  assert.equal(seated().length, 2)
+  assert.ok(seated().includes('chat'), seated().join(', '))
+
+  // It is the window's to remember, and holds in one as wide as any: what
+  // was chosen is what is had.
+  assert.equal(window.localStorage.getItem('litmark:layout'), 'duo')
   const wide = await open(1800)
   const wideRoot = wide.document.getElementById('app')
-  wideRoot.querySelector('[data-action="duo"]').dispatchEvent(new wide.MouseEvent('click', { bubbles: true }))
+  await pickLayout('duo', wideRoot, wide)
+  assert.ok(wideRoot.querySelector('.shell').classList.contains('seats'))
+  assert.equal(wideRoot.querySelectorAll('.body > [data-pane]:not(.out)').length, 2)
+
+  // On a phone there is one pane whatever is chosen: no menu, and the switch
+  // that is there says only whether a link opens over what is read.
+  const small = await open(390)
+  const smallRoot = small.document.getElementById('app')
+  assert.equal(smallRoot.querySelector('[data-action="layout"]'), null)
+  const focusSwitch = smallRoot.querySelector('.topbar [data-action="focus"]')
+  assert.equal(focusSwitch?.getAttribute('aria-pressed'), 'false')
+  focusSwitch.dispatchEvent(new small.MouseEvent('click', { bubbles: true }))
   await settle()
-  assert.equal(wideRoot.querySelector('[data-action="duo"]').getAttribute('aria-pressed'), 'true')
-  assert.equal(wideRoot.querySelector('.shell').classList.contains('seats'), false)
-  assert.equal(wideRoot.querySelector('.seat-tabs'), null)
-  assert.equal(wideRoot.querySelectorAll('.body > [data-pane]:not(.out)').length, 3)
+  assert.equal(smallRoot.querySelector('.topbar [data-action="focus"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(smallRoot.querySelector('.shell').classList.contains('focus'))
 })
 
 test('a tablet held upright has the one-pane layout; on its side, the panes side by side', async (t) => {

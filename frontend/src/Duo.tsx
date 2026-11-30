@@ -1,12 +1,14 @@
 /**
- * Duo, as it is drawn (see `seats.ts` for what it is): the switch that turns
- * it on, the three tabs in the top bar that say which panes are seated, and
- * the strip a pane leaves at its edge when it steps out.
+ * The layouts, as they are drawn (see `seats.ts` for what they are): the menu
+ * they are chosen from, the three tabs in the top bar that say which panes
+ * are seated, and the strip a pane leaves at its edge when it steps out.
  */
+
+import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { PhoneIcon } from './Phone'
 import type { ChatSign } from './phonePanes'
-import type { Seat } from './seats'
+import { LAYOUTS, type Layout, type Seat } from './seats'
 
 const NAMES: Record<Seat, string> = { text: 'Notes', paper: 'Papers', chat: 'Chat' }
 const SIGNS: Record<Exclude<ChatSign, null>, string> = {
@@ -15,28 +17,97 @@ const SIGNS: Record<Exclude<ChatSign, null>, string> = {
   failed: 'the last run failed',
 }
 
-export function DuoButton(props: { on: boolean; toggle: () => void; standsAside: boolean }) {
-  const title = props.on
-    ? props.standsAside
-      ? 'Duo is on, and stands aside: this window is wide enough for all three panes. Press to turn it off.'
-      : 'Duo is on: two panes at a time; the one you work in stays, and what you ask for takes the other seat. Press to turn it off.'
-    : 'Duo: two panes at a time — the one you work in stays, and what you ask for takes the other seat.'
+const LAYOUT_NAMES: Record<Layout, string> = { uno: 'Uno', duo: 'Duo', trio: 'Trio', full: 'Full' }
+const LAYOUT_NOTES: Record<Layout, string> = {
+  uno: 'One thing at a time, and a link opens over it rather than in its place.',
+  duo: 'Two panes: the one you work in stays, and what you ask for takes the other seat.',
+  trio: 'The note, the paper and the chat side by side, sharing the width evenly.',
+  full: 'All three, with the panel of the session at their side and widths you set.',
+}
+/** Each as a small picture of itself: where its columns are, out of sixteen. */
+const LAYOUT_COLUMNS: Record<Layout, readonly [number, number][]> = {
+  uno: [[4, 8]],
+  duo: [[2, 5.4], [8.6, 5.4]],
+  trio: [[1.4, 3.6], [6.2, 3.6], [11, 3.6]],
+  full: [[1, 1.6], [3.8, 3.2], [8.2, 3.2], [12.6, 2.4]],
+}
+
+function LayoutIcon(props: { layout: Layout }) {
   return (
-    <button
-      type="button"
-      class={props.on ? 'ghost focus-toggle active' : 'ghost focus-toggle'}
-      data-action="duo"
-      aria-pressed={props.on}
-      aria-label="Duo"
-      title={title}
-      onClick={props.toggle}
-    >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <rect x="2" y="3" width="5.2" height="10" rx="1" fill="currentColor" opacity={props.on ? 1 : 0.45} />
-        <rect x="8.8" y="3" width="5.2" height="10" rx="1" fill="currentColor" opacity={props.on ? 1 : 0.45} />
-      </svg>
-      <span>Duo</span>
-    </button>
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      {LAYOUT_COLUMNS[props.layout].map(([x, width]) => (
+        <rect key={x} x={x} y="3" width={width} height="10" rx="0.9" fill="currentColor" />
+      ))}
+    </svg>
+  )
+}
+
+/**
+ * How much is on screen at once, chosen from a menu in the top bar: the
+ * button says which it is now.
+ */
+export function LayoutMenu(props: { layout: Layout; onPick: (layout: Layout) => void }) {
+  const [open, setOpen] = useState(false)
+  const wrap = useRef<HTMLDivElement | null>(null)
+  // Click-away and Escape close it, as any menu does.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent): void => {
+      if (wrap.current && !wrap.current.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  return (
+    <div class="layout-wrap" ref={wrap}>
+      <button
+        type="button"
+        class={open ? 'ghost layout-button active' : 'ghost layout-button'}
+        data-action="layout"
+        data-layout={props.layout}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={`Layout: ${LAYOUT_NAMES[props.layout]}. ${LAYOUT_NOTES[props.layout]} Click to choose another.`}
+        onClick={() => setOpen(!open)}
+      >
+        <LayoutIcon layout={props.layout} />
+        <span>{LAYOUT_NAMES[props.layout]}</span>
+        <span class="conv-caret" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div class="layout-menu" role="menu" aria-label="Layout">
+          {LAYOUTS.map((layout) => (
+            <button
+              key={layout}
+              type="button"
+              class={layout === props.layout ? 'menu-item on' : 'menu-item'}
+              role="menuitemradio"
+              aria-checked={layout === props.layout}
+              data-layout={layout}
+              onClick={() => {
+                setOpen(false)
+                props.onPick(layout)
+              }}
+            >
+              <span class="menu-label">
+                <LayoutIcon layout={layout} />
+                {LAYOUT_NAMES[layout]}
+              </span>
+              <span class="menu-note">{LAYOUT_NOTES[layout]}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 

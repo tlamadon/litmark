@@ -63,26 +63,3 @@ export function peeked(stack: readonly Peek[], next: Peek): readonly Peek[] {
 export function steppedBack(stack: readonly Peek[]): readonly Peek[] {
   return stack.slice(0, -1)
 }
-
-const FOCUS_KEY = 'litmark:focus'
-
-/** Whether this window was last left in focus. Its own business, like its widths. */
-export function storedFocus(storage: Pick<Storage, 'getItem'> | null): boolean {
-  try {
-    return storage?.getItem(FOCUS_KEY) === '1'
-  } catch {
-    return false // Storage can be refused; the usual layout stands.
-  }
-}
-
-export function rememberFocus(
-  storage: Pick<Storage, 'setItem' | 'removeItem'> | null,
-  focus: boolean,
-): void {
-  try {
-    if (focus) storage?.setItem(FOCUS_KEY, '1')
-    else storage?.removeItem(FOCUS_KEY)
-  } catch {
-    /* it holds for this visit */
-  }
-}

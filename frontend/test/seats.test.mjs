@@ -5,7 +5,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { broughtBack, putAway, rememberDuo, seated, storedDuo, touched } from './bundle/seats.mjs'
+import {
+  broughtBack,
+  LAYOUTS,
+  putAway,
+  rememberLayout,
+  seated,
+  seatsIn,
+  storedLayout,
+  touched,
+} from './bundle/seats.mjs'
 
 const ALL = ['text', 'paper', 'chat']
 const none = new Set()
@@ -74,19 +83,48 @@ test('the last pane on show cannot be put away, and a window is never left empty
   assert.deepEqual(seated(['chat'], new Set(['text']), []), ['chat'])
 })
 
-test('whether Duo is on is remembered by the window, where it may remember', () => {
+test('three seats hold all three, until one is put away by hand', () => {
+  assert.deepEqual(seated(ALL, none, [], 3), ALL)
+  assert.deepEqual(seated(ALL, none, ['chat', 'paper', 'text'], 3), ALL, 'the order is the layout\'s')
+  assert.deepEqual(seated(['text', 'chat'], none, [], 3), ['text', 'chat'])
+  const away = putAway(none, 'paper', seated(ALL, none, [], 3))
+  assert.deepEqual(seated(ALL, away, [], 3), ['text', 'chat'])
+})
+
+test('the layouts, and which of them seat the panes', () => {
+  assert.deepEqual(LAYOUTS, ['uno', 'duo', 'trio', 'full'])
+  // Duo and Trio share the width between so many panes; Uno is the single
+  // pane of focus, and Full the panes at widths of their own.
+  assert.deepEqual(LAYOUTS.map(seatsIn), [null, 2, 3, null])
+})
+
+test('the layout is remembered by the window, where it may remember', () => {
   const held = new Map()
   const storage = {
     getItem: (key) => held.get(key) ?? null,
     setItem: (key, value) => void held.set(key, value),
     removeItem: (key) => void held.delete(key),
   }
-  assert.equal(storedDuo(storage), false)
-  rememberDuo(storage, true)
-  assert.equal(storedDuo(storage), true)
-  rememberDuo(storage, false)
-  assert.equal(storedDuo(storage), false)
-  assert.equal(storedDuo(null), false)
+  // All three with the panel at their side is the way a window starts.
+  assert.equal(storedLayout(storage), 'full')
+  for (const layout of LAYOUTS) {
+    rememberLayout(storage, layout)
+    assert.equal(storedLayout(storage), layout)
+  }
+  held.set('litmark:layout', 'quattro')
+  assert.equal(storedLayout(storage), 'full', 'a layout there is not was taken for one')
+  assert.equal(storedLayout(null), 'full')
+
+  // A window that remembers only the two switches there used to be is in
+  // what they said, and forgets them once a layout is chosen.
+  held.clear()
+  held.set('litmark:duo', '1')
+  assert.equal(storedLayout(storage), 'duo')
+  held.set('litmark:focus', '1')
+  assert.equal(storedLayout(storage), 'uno', 'focus was the one that had the window')
+  rememberLayout(storage, 'trio')
+  assert.deepEqual([...held], [['litmark:layout', 'trio']])
+
   const refusing = {
     getItem() {
       throw new Error('refused')
@@ -98,6 +136,6 @@ test('whether Duo is on is remembered by the window, where it may remember', () 
       throw new Error('refused')
     },
   }
-  assert.equal(storedDuo(refusing), false)
-  rememberDuo(refusing, true)
+  assert.equal(storedLayout(refusing), 'full')
+  rememberLayout(refusing, 'duo')
 })
