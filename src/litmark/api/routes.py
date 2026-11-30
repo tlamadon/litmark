@@ -106,9 +106,25 @@ class MessageSend(BaseModel):
 class ConversationCreate(BaseModel):
     # Unnamed until something is asked in it: the first message is its title.
     title: str | None = Field(default=None, max_length=200)
+    # The workspace it is begun in.
+    workspace_id: str | None = Field(default=None, max_length=64)
 
 
 class ConversationChange(BaseModel):
+    """A new name, put away / brought back, or moved; what is left out stays."""
+
+    title: str | None = Field(default=None, max_length=200)
+    closed: bool | None = None
+    # Brought into this workspace from another. An empty string: into none.
+    workspace_id: str | None = Field(default=None, max_length=64)
+
+
+class WorkspaceCreate(BaseModel):
+    # Unnamed until the reader names it: it goes by what is asked or open in it.
+    title: str | None = Field(default=None, max_length=200)
+
+
+class WorkspaceChange(BaseModel):
     """A new name, or put away / brought back; what is left out stays."""
 
     title: str | None = Field(default=None, max_length=200)
@@ -748,7 +764,11 @@ def build_router() -> APIRouter:
         request: Request, body: ConversationCreate
     ) -> dict[str, Any]:
         services = services_of(request)
-        conversation_id = services.runner.create_conversation(body.title)
+        if body.workspace_id:
+            services.spaces.get(body.workspace_id)  # refused if there is no such workspace
+        conversation_id = services.runner.create_conversation(
+            body.title, workspace_id=body.workspace_id or None
+        )
         return services.runner.conversation(conversation_id)
 
     @router.get("/conversations/{conversation_id}")
@@ -759,15 +779,19 @@ def build_router() -> APIRouter:
     async def change_conversation(
         request: Request, conversation_id: str, body: ConversationChange
     ) -> dict[str, Any]:
-        runner = services_of(request).runner
-        if body.title is None and body.closed is None:
-            raise InvalidInput("Give a title, or say whether the session is closed.")
-        changed: dict[str, Any] = {}
+        services = services_of(request)
+        runner = services.runner
+        if body.title is None and body.closed is None and body.workspace_id is None:
+            raise InvalidInput(
+                "Give a title, a workspace to move it to, or say whether it is closed."
+            )
         if body.title is not None:
-            changed = runner.rename_conversation(conversation_id, body.title)
+            runner.rename_conversation(conversation_id, body.title)
         if body.closed is not None:
-            changed = runner.set_closed(conversation_id, body.closed)
-        return changed
+            runner.set_closed(conversation_id, body.closed)
+        if body.workspace_id is not None:
+            services.spaces.attach(conversation_id, body.workspace_id or None)
+        return runner.summary(conversation_id)
 
     @router.put("/conversations/{conversation_id}/agent")
     async def choose_agent(
@@ -783,6 +807,49 @@ def build_router() -> APIRouter:
         """Remember what was on screen with a conversation, to come back to."""
         services_of(request).runner.save_view(conversation_id, body.view)
         return Response(status_code=204)
+
+    # ----------------------------------------------------------- workspaces
+
+    @router.get("/workspaces")
+    async def list_workspaces(request: Request) -> dict[str, Any]:
+        return {"workspaces": services_of(request).spaces.list()}
+
+    @router.post("/workspaces", status_code=201)
+    async def create_workspace(request: Request, body: WorkspaceCreate) -> dict[str, Any]:
+        """A new workspace, with a conversation to begin in."""
+        services = services_of(request)
+        workspace_id = services.spaces.create(body.title)
+        conversation_id = services.runner.create_conversation(None, workspace_id=workspace_id)
+        return {
+            "workspace": services.spaces.get(workspace_id),
+            "conversation": services.runner.summary(conversation_id),
+        }
+
+    @router.patch("/workspaces/{workspace_id}")
+    async def change_workspace(
+        request: Request, workspace_id: str, body: WorkspaceChange
+    ) -> dict[str, Any]:
+        spaces = services_of(request).spaces
+        if body.title is None and body.closed is None:
+            raise InvalidInput("Give a name, or say whether the workspace is put away.")
+        if body.title is not None:
+            spaces.rename(workspace_id, body.title)
+        if body.closed is not None:
+            spaces.set_closed(workspace_id, body.closed)
+        return spaces.get(workspace_id)
+
+    @router.put("/workspaces/{workspace_id}/view", status_code=204)
+    async def save_workspace_view(
+        request: Request, workspace_id: str, body: ViewSave
+    ) -> Response:
+        """Remember what was on screen in a workspace, to come back to."""
+        services_of(request).spaces.save_view(workspace_id, body.view)
+        return Response(status_code=204)
+
+    @router.delete("/workspaces/{workspace_id}")
+    async def delete_workspace(request: Request, workspace_id: str) -> dict[str, Any]:
+        """Forget a workspace. Its conversations are kept, in no workspace."""
+        return services_of(request).spaces.delete(workspace_id)
 
     @router.delete("/conversations/{conversation_id}")
     async def delete_conversation(request: Request, conversation_id: str) -> dict[str, Any]:

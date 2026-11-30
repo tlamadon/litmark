@@ -20,6 +20,7 @@ from .agent.base import AgentBackend, Availability
 from .agent.claude_sdk import ClaudeAgentBackend
 from .agent.fake import FakeBackend
 from .agent.runner import DEFAULT_PARALLEL_RUNS, AgentRunner
+from .spaces import Spaces
 from . import downloads
 from .agent.tools import AGENT, ProjectTools
 from .bibliography import Bibliography, build_bibliography
@@ -120,6 +121,10 @@ class Services:
             backend=self.backend,
             max_parallel=int(agent_settings.get("max_parallel_runs", DEFAULT_PARALLEL_RUNS)),
         )
+        # The lines of work in the project, each with its chats and its view.
+        # A project from before there were any has its sessions made into them.
+        self.spaces = Spaces(self.db, self.bus)
+        self.spaces.adopt_sessions()
 
         # A per-process credential so an unrelated website cannot drive the API,
         # even though the server listens on loopback.
@@ -541,6 +546,7 @@ class Services:
             "tags": self.documents.all_tags(),
             "notes": [note.to_json(include_text=False) for note in self.workspace.list_notes()],
             "conversations": self.runner.list_conversations(),
+            "workspaces": self.spaces.list(),
             "latest_seq": self.db.latest_seq(),
         }
 

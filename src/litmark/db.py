@@ -38,6 +38,19 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at         TEXT NOT NULL
 );
 
+-- A workspace: one line of work in the project, with what was on screen in
+-- it and — through conversations.workspace_id — its own chats. See spaces.py.
+CREATE TABLE IF NOT EXISTS workspaces (
+    id         TEXT PRIMARY KEY,
+    -- Empty until the reader names it: it goes by what is asked or open in it.
+    title      TEXT NOT NULL DEFAULT '',
+    view_json  TEXT,
+    -- Put away: off the page of workspaces, though nothing of it is gone.
+    closed_at  TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS messages (
     id              TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -119,6 +132,8 @@ ADDED_COLUMNS = (
     # What a session chose to be answered by; NULL is the project's default.
     ("conversations", "model", "TEXT"),
     ("conversations", "effort", "TEXT"),
+    # The workspace a chat is had in; NULL is one in no workspace.
+    ("conversations", "workspace_id", "TEXT"),
 )
 
 

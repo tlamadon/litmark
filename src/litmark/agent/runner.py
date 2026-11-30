@@ -182,13 +182,19 @@ class AgentRunner:
 
     # --------------------------------------------------------- conversation
 
-    def create_conversation(self, title: str | None = "Conversation", *, kind: str = CHAT) -> str:
+    def create_conversation(
+        self,
+        title: str | None = "Conversation",
+        *,
+        kind: str = CHAT,
+        workspace_id: str | None = None,
+    ) -> str:
         conversation_id = f"conv-{uuid.uuid4().hex[:12]}"
         now = utcnow()
         self._db.execute(
-            "INSERT INTO conversations(id, title, kind, created_at, updated_at) "
-            "VALUES(?, ?, ?, ?, ?)",
-            (conversation_id, (title or "").strip(), kind, now, now),
+            "INSERT INTO conversations(id, title, kind, workspace_id, created_at, updated_at) "
+            "VALUES(?, ?, ?, ?, ?, ?)",
+            (conversation_id, (title or "").strip(), kind, workspace_id, now, now),
         )
         self._announce(conversation_id, "created")
         return conversation_id
@@ -348,6 +354,10 @@ class AgentRunner:
         ]
         return chats + background
 
+    def summary(self, conversation_id: str) -> dict[str, Any]:
+        """One conversation as the list has it."""
+        return self._summary_of(self._require(conversation_id))
+
     def kind_of(self, conversation_id: str) -> str:
         return str(self._require(conversation_id)["kind"])
 
@@ -399,6 +409,8 @@ class AgentRunner:
             # What was on screen with it, as the window last left it.
             "view": _view_of(row["view_json"]),
             "closed": bool(row["closed_at"]),
+            # The workspace it is had in; null is one in no workspace.
+            "workspace_id": row["workspace_id"],
             # Chosen for this session; null is the project's default.
             "model": row["model"],
             "effort": row["effort"],
