@@ -422,7 +422,8 @@ export function App() {
     setPhoneTab('text')
   }, [setPhoneTab])
 
-  const insertRef = useRef<((markdown: string) => void) | null>(null)
+  // Has the text that is open saved now what was typed in it.
+  const flushRef = useRef<(() => Promise<void>) | null>(null)
   const revealRef = useRef<((referenceId: string) => RevealResult) | null>(null)
   const gotoHeadingRef = useRef<((headingIndex: number) => void) | null>(null)
 
@@ -955,6 +956,7 @@ export function App() {
       return {
         quote: pdfSelection.quote,
         in: { kind: 'paper', id: pdfSelection.documentId, page: pdfSelection.pageNumber },
+        paper: pdfSelection,
       }
     },
     [selection, selectionIn, pdfSelection],
@@ -1256,41 +1258,52 @@ export function App() {
     [peekAt, toText],
   )
 
-  const insertReference = useCallback(
-    async (withQuote: boolean): Promise<void> => {
-      if (!pdfSelection) return
+  /**
+   * Keep what the reader said of a passage of a paper. It goes into the
+   * paper's summary, under Comments, with a reference to the passage — so the
+   * passage is marked on the page like any that is cited.
+   */
+  const commentOn = useCallback(
+    async (comment: string, passage: Passage): Promise<boolean> => {
+      const paper = passage.paper
+      if (!paper) return false
       try {
-        const reference = await api.createReference({
-          document_id: pdfSelection.documentId,
-          page_number: pdfSelection.pageNumber,
-          quote: pdfSelection.quote,
-          prefix: pdfSelection.prefix,
-          suffix: pdfSelection.suffix,
+        // The summary may be the text that is open, with something just typed
+        // in it: that is saved first, for the comment to be added to.
+        if (target.kind === 'summary' && target.documentId === paper.documentId) {
+          await flushRef.current?.()
+        }
+        const kept = await api.addComment(paper.documentId, {
+          page_number: paper.pageNumber,
+          quote: paper.quote,
+          prefix: paper.prefix,
+          suffix: paper.suffix,
+          text: comment,
         })
-        const snippet = withQuote
-          ? `\n\n> ${reference.quote ?? pdfSelection.quote}\n>\n> ${reference.markdown_link}\n`
-          : ` ${reference.markdown_link}`
-        insertRef.current?.(snippet)
-        // On a phone the text is another tab: to it, where the reference went
-        // in. In focus the paper stays, and it is said instead.
-        if (!focusRef.current) setPhoneTab('text')
-        setHighlight(reference)
-        setInsertNotice(
-          reference.message ??
-            (focusRef.current ? 'The reference was put into the text that is open.' : null),
-        )
+        // The passage is shown as the one just written on. The summary, if
+        // it is open, reads itself again when told the file has changed.
+        setHighlight(kept.reference)
         setPdfSelection(null)
+        void reloadReferences()
+        // Said only when it did not go as asked: the mark is the word that it did.
+        setInsertNotice(kept.message)
+        return true
       } catch (error) {
-        // An ambiguous or absent passage is reported, never guessed at.
         setInsertNotice(
-          error instanceof ApiError
-            ? error.body.message
-            : 'That passage could not be turned into a reference.',
+          error instanceof ApiError ? error.body.message : 'That comment could not be kept.',
         )
+        return false
       }
     },
-    [pdfSelection],
+    [target, reloadReferences],
   )
+
+  /** Mark a passage of a paper, and let go of it: it is marked, not selected. */
+  const highlightPassage = useCallback((passage: Passage): void => {
+    passage.paper?.highlight?.()
+    window.getSelection()?.removeAllRanges()
+    setPdfSelection(null)
+  }, [])
 
   const deleteNote = useCallback(
     async (noteId: string): Promise<void> => {
@@ -2723,8 +2736,8 @@ export function App() {
                     `The last edits to “${currentTitle}” could not be saved: ${message}`,
                   )
                 }
-                registerInsert={(insert) => {
-                  insertRef.current = insert
+                registerFlush={(flush) => {
+                  flushRef.current = flush
                 }}
                 registerReveal={(reveal) => {
                   revealRef.current = reveal
@@ -2920,8 +2933,8 @@ export function App() {
           available={state.agent.ready}
           passageIn={passageIn}
           onAsk={askAbout}
-          // A reference is put into the text that is open: with none, there is nowhere.
-          onCite={textKept ? (withQuote) => void insertReference(withQuote) : undefined}
+          onComment={commentOn}
+          onHighlight={highlightPassage}
           docked={phone}
         />
 
@@ -2999,7 +3012,7 @@ export function App() {
               gotoNonce={peekTick}
               // Half a window does not show a whole page: to the passage itself.
               gotoAt={middleOf(peek.reference)}
-              // A passage in it can be asked about, and cited, as in the pane.
+              // A passage in it can be asked about, and written on, as in the pane.
               onSelection={setPdfSelection}
               onPage={(page) => {
                 peekPage.current = page

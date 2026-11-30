@@ -25,20 +25,17 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   erasedBy,
   HIGHLIGHTER_OPACITY,
-  joinText,
-  lineRects,
   newStrokeId,
   rectsPath,
   strokePath,
   tidy,
-  tidyRects,
   type InkTool,
   type LineTool,
   type Point,
   type Rect,
   type Stroke,
 } from './ink'
-import { between, placeAt, runsOf, type TextPlace, type TextRun } from './textMark'
+import { markBetween, placeAt, runsOf, type TextPlace, type TextRun } from './textMark'
 
 /** What is in hand: something that draws, or the eraser. */
 export type InkMode = InkTool | 'eraser'
@@ -207,20 +204,9 @@ export function InkLayer(props: InkLayerProps) {
     if (!held || !held.from) return
     const to = placeAt(held.runs, [event.clientX, event.clientY])
     if (!to) return
-    const { boxes, pieces } = between(held.runs, held.from, to)
-    const box = layer.current!.getBoundingClientRect()
-    held.rects = tidyRects(
-      lineRects(
-        boxes.map(([x0, y0, x1, y1]): Rect => [
-          (x0 - box.left) / box.width,
-          (y0 - box.top) / box.height,
-          (x1 - box.left) / box.width,
-          (y1 - box.top) / box.height,
-        ]),
-        box.height / box.width,
-      ),
-    )
-    held.words = joinText(pieces)
+    const mark = markBetween(held.runs, held.from, to, layer.current!.getBoundingClientRect())
+    held.rects = mark.rects
+    held.words = mark.text
     liveText.current?.setAttribute('d', rectsPath(held.rects, width, height))
   }
 

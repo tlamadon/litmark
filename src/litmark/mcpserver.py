@@ -116,6 +116,10 @@ Summarizing a paper
   that would hold for the next paper too — record it with `write_skill`, so
   that every later summary, here and in Litmark itself, is written that way.
   Say what you recorded. Only what the user says changes it.
+- A summary may have a `## Comments` section: what the user said of passages
+  as they read the paper, each item beginning with the link to its passage.
+  It is theirs. Read it, and leave it exactly as it is when you rewrite the
+  summary.
 
 Adding a paper
 - `add_paper` returns a one-time upload address. Send the PDF's bytes to it

@@ -27,6 +27,7 @@ from collections import deque
 from collections.abc import AsyncIterator
 from typing import Any
 
+from ..comments import without_comments
 from ..db import Database
 from ..documents import QUEUED, READY, UNAVAILABLE, DocumentStore
 from ..errors import AgentUnavailable, InvalidInput, NotFound
@@ -941,7 +942,7 @@ class AgentRunner:
             return
         for document_id in context.document_ids:
             with contextlib.suppress(NotFound):
-                if not self._documents.summary_text(document_id):
+                if not self._summarized(document_id):
                     self._documents.set_summary_status(document_id, "failed", error=message)
 
     def _persist_assistant(
@@ -973,6 +974,14 @@ class AgentRunner:
             run_id=run_id,
         )
 
+    def _summarized(self, document_id: str) -> bool:
+        """Whether a summary of the paper has been written.
+
+        The reader's comments on it are kept in the same file, and can be
+        there before any summary is: they are not one.
+        """
+        return bool(without_comments(self._documents.summary_text(document_id)).strip())
+
     def _settle_summary(self, context: RunContext, errored: str | None) -> None:
         for document_id in context.document_ids:
             try:
@@ -981,7 +990,7 @@ class AgentRunner:
                 continue
             if errored:
                 self._documents.set_summary_status(document_id, "failed", error=errored)
-            elif self._documents.summary_text(document_id):
+            elif self._summarized(document_id):
                 if document.summary.get("status") != READY:
                     self._documents.set_summary_status(document_id, READY)
             else:

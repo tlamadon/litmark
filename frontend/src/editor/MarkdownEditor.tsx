@@ -81,7 +81,12 @@ export interface MarkdownEditorProps {
   startAt?: number
   onSelectionChange?: (selection: string) => void
   onDirtyChange?: (dirty: boolean) => void
-  registerInsert?: (insert: (markdown: string) => void) => void
+  /**
+   * Hands out a way to have what was typed saved now, rather than when the
+   * typing pauses: for something about to be written into the same file from
+   * elsewhere, which must find there what the reader sees here.
+   */
+  registerFlush?: (flush: () => Promise<void>) => void
   /** The reference on show in the paper; its citations here are picked out. */
   activeReference?: string | null
   /** Edits that could not be saved after the buffer was left. */
@@ -358,26 +363,14 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     // Scrolling is not an event that bubbles: caught on its way down instead.
     surface.addEventListener('scroll', onScrolled, { capture: true, passive: true })
 
-    props.registerInsert?.((snippet: string) => {
-      const target = view.current
-      if (!target) return
-      // At the cursor, when there is one the reader put there. A note opened
-      // and only read has none: its end is where a new reference belongs,
-      // not the top of its first line.
-      const at = placed.current ? target.state.selection.main.to : target.state.doc.length
-      const text =
-        !placed.current && at > 0 && !snippet.startsWith('\n')
-          ? `\n\n${snippet.trimStart()}`
-          : snippet
-      // An insertion is an edit: the buffer is opened for editing, with the
-      // cursor after what was put in, and that place brought into view.
-      setModeRef.current(false)
-      target.dispatch({
-        changes: { from: at, insert: text },
-        selection: { anchor: at + text.length },
-        effects: EditorView.scrollIntoView(at + text.length, { y: 'center' }),
-      })
-      target.focus()
+    props.registerFlush?.(async (): Promise<void> => {
+      // A save under way goes first; then what was typed since, without
+      // waiting out the delay. A save that fails says so here, as it would.
+      await (inFlight.current ?? Promise.resolve())
+      if (timer.current === null) return
+      window.clearTimeout(timer.current)
+      timer.current = null
+      await flush()
     })
 
     revealed.current = null

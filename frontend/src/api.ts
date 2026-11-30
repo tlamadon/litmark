@@ -570,6 +570,25 @@ export const api = {
       `/documents/${encodeURIComponent(id)}/summary`,
       { method: 'PUT', body: JSON.stringify({ text, expected_revision }) },
     ),
+  /**
+   * Keep what the reader said of a passage of a paper: a reference to the
+   * passage, cited from the Comments section of the paper's summary.
+   */
+  addComment: (
+    id: string,
+    payload: { page_number: number; quote: string; prefix?: string; suffix?: string; text: string },
+  ) =>
+    request<{
+      document_id: string
+      /** The summary's revision, with the comment in it. */
+      revision: string
+      reference: ReferenceRecord
+      /** Said when the passage could not be located and the page is cited instead. */
+      message: string | null
+    }>(`/documents/${encodeURIComponent(id)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   reextract: (id: string) =>
     request<{ job_id: string }>(`/documents/${encodeURIComponent(id)}/extract`, {
       method: 'POST',

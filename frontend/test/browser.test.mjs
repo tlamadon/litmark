@@ -1014,54 +1014,62 @@ describeOrSkip('the application in Firefox', () => {
     })
   })
 
+  /**
+   * A real press, drag and release along a line of the paper, through the
+   * browser's own handling of them: what starts a selection, and what the ✦
+   * listens for. False when no line of text is in view to drag along.
+   */
+  const dragAcross = async (selector) => {
+    const line = await script(
+      client,
+      `const view = document.querySelector('.pdf-scroll').getBoundingClientRect()
+       // A line wholly in view, and really what is under the pointer at both
+       // ends of the drag: not one that reaches under the edge of the panel,
+       // nor one under a mark, which takes the press for itself.
+       const onPage = (x, y) => {
+         const under = document.elementFromPoint(x, y)
+         return !!under?.closest('.pdf-page') && !under.closest('.pdf-highlight')
+       }
+       const span = [...document.querySelectorAll(arguments[0])].find((node) => {
+         const box = node.getBoundingClientRect()
+         const y = box.top + box.height / 2
+         return (
+           node.textContent.trim().length > 20 &&
+           box.width > 60 && box.width > box.height * 4 &&
+           box.top > view.top + 10 && box.bottom < view.bottom - 10 &&
+           box.left > view.left + 4 && box.right < view.right - 20 &&
+           onPage(box.left + 4, y) && onPage(box.right - 4, y)
+         )
+       })
+       if (!span) return null
+       const box = span.getBoundingClientRect()
+       return { from: Math.round(box.left + 4), to: Math.round(box.right - 4), y: Math.round(box.top + box.height / 2) }`,
+      [selector],
+    )
+    if (!line) return false
+    await client.command('WebDriver:PerformActions', {
+      actions: [
+        {
+          type: 'pointer',
+          id: 'mouse',
+          parameters: { pointerType: 'mouse' },
+          actions: [
+            { type: 'pointerMove', duration: 0, x: line.from, y: line.y },
+            { type: 'pointerDown', button: 0 },
+            { type: 'pointerMove', duration: 60, x: Math.round((line.from + line.to) / 2), y: line.y },
+            { type: 'pointerMove', duration: 60, x: line.to, y: line.y },
+            { type: 'pointerUp', button: 0 },
+          ],
+        },
+      ],
+    })
+    await client.command('WebDriver:ReleaseActions', {})
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    return true
+  }
+
   test('ink: drawing selects no text and offers nothing for it; with the pen away, text is selected through the ink', async () => {
     await showPaper()
-    // A real press, drag and release, through the browser's own handling of
-    // them: what starts a selection, and what the ✦ listens for.
-    const dragAcross = async (selector) => {
-      const line = await script(
-        client,
-        `const view = document.querySelector('.pdf-scroll').getBoundingClientRect()
-         // A line wholly in view, and really what is under the pointer at both
-         // ends of the drag: not one that reaches under the edge of the panel.
-         const onPage = (x, y) => !!document.elementFromPoint(x, y)?.closest('.pdf-page')
-         const span = [...document.querySelectorAll(arguments[0])].find((node) => {
-           const box = node.getBoundingClientRect()
-           const y = box.top + box.height / 2
-           return (
-             node.textContent.trim().length > 20 &&
-             box.width > 60 && box.width > box.height * 4 &&
-             box.top > view.top + 10 && box.bottom < view.bottom - 10 &&
-             box.left > view.left + 4 && box.right < view.right - 20 &&
-             onPage(box.left + 4, y) && onPage(box.right - 4, y)
-           )
-         })
-         if (!span) return null
-         const box = span.getBoundingClientRect()
-         return { from: Math.round(box.left + 4), to: Math.round(box.right - 4), y: Math.round(box.top + box.height / 2) }`,
-        [selector],
-      )
-      if (!line) return false
-      await client.command('WebDriver:PerformActions', {
-        actions: [
-          {
-            type: 'pointer',
-            id: 'mouse',
-            parameters: { pointerType: 'mouse' },
-            actions: [
-              { type: 'pointerMove', duration: 0, x: line.from, y: line.y },
-              { type: 'pointerDown', button: 0 },
-              { type: 'pointerMove', duration: 60, x: Math.round((line.from + line.to) / 2), y: line.y },
-              { type: 'pointerMove', duration: 60, x: line.to, y: line.y },
-              { type: 'pointerUp', button: 0 },
-            ],
-          },
-        ],
-      })
-      await client.command('WebDriver:ReleaseActions', {})
-      await new Promise((resolve) => setTimeout(resolve, 400))
-      return true
-    }
     const seen = `(() => ({
       selected: String(window.getSelection()).trim().length,
       offered: !!document.querySelector('.passage-offer'),
@@ -1094,6 +1102,135 @@ describeOrSkip('the application in Firefox', () => {
     await click(client, '[data-action="ink"]')
     await waitFor(client, `!document.querySelector('.ink-bar')`, { label: 'the pen to be away' })
     await new Promise((resolve) => setTimeout(resolve, 1200))
+  })
+
+  test('a passage of the paper is marked, and commented on in its summary, from where it is selected', async (t) => {
+    await showPaper()
+    if (await script(client, `return !!document.querySelector('.pdf.inking')`)) {
+      await click(client, '[data-action="ink"]')
+    }
+    await waitFor(client, `!!document.querySelector('.pdf-text-layer span')`, { label: 'the text of a page' })
+    await waitFor(client, `!document.querySelector('[data-action="ink"]').disabled`, {
+      label: 'the ink on the paper to be read',
+    })
+    if (!(await dragAcross('.pdf-text-layer span'))) {
+      t.skip('needs a paper with a line of text in view')
+      return
+    }
+    await waitFor(client, `!!document.querySelector('.passage-offer [data-action="comment"]')`, {
+      label: 'what can be done with the passage',
+    })
+    // Asked about, commented on, marked: and no longer cited from here.
+    const offered = await script(
+      client,
+      `return [...document.querySelectorAll('.passage-offer button')].map((b) => b.dataset.action)`,
+    )
+    assert.deepEqual(
+      offered.filter((action) => action !== 'ask-about'),
+      ['comment', 'highlight'],
+      JSON.stringify(offered),
+    )
+
+    // Highlight: the passage is marked where it is, and is no longer selected.
+    const marksShown = `document.querySelectorAll('.pdf-ink path.text-mark[data-stroke]').length`
+    const before = await script(client, `return ${marksShown}`)
+    await click(client, '.passage-offer [data-action="highlight"]')
+    await waitFor(client, `${marksShown} === ${before + 1}`, { label: 'the passage to be marked' })
+    const marked = await script(
+      client,
+      `const paths = document.querySelectorAll('.pdf-ink path.text-mark[data-stroke]')
+       const path = paths[paths.length - 1]
+       const box = path.getBoundingClientRect()
+       return {
+         selected: String(window.getSelection()).trim().length,
+         offered: !!document.querySelector('.passage-offer'),
+         under: [...document.querySelectorAll('.pdf-text-layer span')].some((span) => {
+           const text = span.getBoundingClientRect()
+           const y = text.top + text.height / 2
+           return span.textContent.trim() && y > box.top && y < box.bottom &&
+             text.left < box.right && text.right > box.left
+         }),
+       }`,
+    )
+    assert.deepEqual(marked, { selected: 0, offered: false, under: true }, JSON.stringify(marked))
+    // Taken back, with the pen's own undo: the paper is left as it was found.
+    await takeUpThePen()
+    await click(client, '[data-action="ink-undo"]')
+    await waitFor(client, `${marksShown} === ${before}`, { label: 'the mark to be undone' })
+    await click(client, '[data-action="ink"]')
+    await waitFor(client, `!document.querySelector('.ink-bar')`, { label: 'the pen to be away' })
+
+    // Comment: what is said of the passage is kept in the paper's summary.
+    const summaryOf = `(() => {
+      const href = document.querySelector('[data-action="download-pdf"]').getAttribute('href')
+      const request = new XMLHttpRequest()
+      request.open('GET', href.split('/pdf?')[0] + '/summary', false)
+      request.setRequestHeader('x-litmark-token', document.querySelector('meta[name="litmark-token"]').content)
+      request.send()
+      return JSON.parse(request.responseText)
+    })()`
+    const summary = await script(client, `return ${summaryOf}`)
+    // The same line each time this is run, selected whether or not it is under
+    // a mark by now: a passage has one reference, so nothing piles up on it.
+    await script(
+      client,
+      `const span = [...document.querySelectorAll('.pdf-text-layer span')].find(
+         (node) => node.textContent.trim().length > 20 && node.firstChild?.nodeType === Node.TEXT_NODE,
+       )
+       const text = span.firstChild
+       window.getSelection().setBaseAndExtent(text, 0, text, text.data.length)
+       span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, view: window }))`,
+    )
+    await waitFor(client, `!!document.querySelector('.passage-offer [data-action="comment"]')`, {
+      label: 'the passage to be offered',
+    })
+    await click(client, '.passage-offer [data-action="comment"]')
+    await waitFor(client, `document.activeElement?.matches('.ask-box[data-kind="comment"] textarea')`, {
+      label: 'the box for the comment, ready to be typed in',
+    })
+    const said = `said-of-the-passage-${Date.now()}`
+    await script(
+      client,
+      `const box = document.querySelector('.ask-box textarea')
+       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+       set.call(box, arguments[0])
+       box.dispatchEvent(new Event('input', { bubbles: true }))`,
+      [said],
+    )
+    await waitFor(client, `!document.querySelector('.ask-box button[type="submit"]').disabled`, {
+      label: 'the comment to be taken in',
+    })
+    await click(client, '.ask-box button[type="submit"]')
+    await waitFor(client, `!document.querySelector('.ask-box')`, { label: 'the comment to be kept' })
+    try {
+      const after = await script(client, `return ${summaryOf}`)
+      // The last item of the Comments section: the link to the passage, then the comment.
+      const item = new RegExp(
+        `## Comments\\n[\\s\\S]*\\n- \\[p\\. [^\\]]+\\]\\(source:(ref-[0-9a-z-]+)\\) ${said}\\n$`,
+      ).exec(after.text)
+      assert.ok(item, `the comment is not the last of the summary's comments:\n${after.text}`)
+      assert.ok(after.text.startsWith((summary.text ?? '').trimEnd()), 'the summary itself was changed')
+      // And the passage is marked on the page as the one just written on.
+      await waitFor(
+        client,
+        `!!document.querySelector('.pdf-highlight.active[data-reference="${item[1]}"]')`,
+        { label: 'the passage commented on to be marked' },
+      )
+    } finally {
+      // The summary as it was. The reference to the passage stays, the same
+      // one each time this is run.
+      await script(
+        client,
+        `const href = document.querySelector('[data-action="download-pdf"]').getAttribute('href')
+         const request = new XMLHttpRequest()
+         const now = ${summaryOf}
+         request.open('PUT', href.split('/pdf?')[0] + '/summary', false)
+         request.setRequestHeader('x-litmark-token', document.querySelector('meta[name="litmark-token"]').content)
+         request.setRequestHeader('content-type', 'application/json')
+         request.send(JSON.stringify({ text: arguments[0], expected_revision: now.revision }))`,
+        [summary.text ?? ''],
+      )
+    }
   })
 
   test('ink: in a narrow panel the tools have a line of their own, and nothing in the bar is pushed out', async (t) => {

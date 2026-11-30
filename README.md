@@ -643,9 +643,9 @@ foot of the list is what is about the project rather than a session: sync,
 What you do takes you where it leads. Tap a citation in the text and you are
 on Papers, at the passage; tap a highlight in the paper and you are on Notes,
 at the citation. A paper, a note or a passage named in a reply opens on its
-tab. **Cite** and **Quote** on a passage of the paper land in the text where
-the reference went in, and once **✦ Ask** is sent you are in the chat, where
-the answer is read.
+tab. Once **✦ Ask** is sent you are in the chat, where the answer is read;
+**Comment** and **Highlight** on a passage of the paper leave you on the
+paper, with the passage marked.
 
 Each pane keeps its place while another is on: where the text was scrolled
 to, the page of the paper and its zoom, the message half typed. A reply that
@@ -763,14 +763,24 @@ comes back out if it was put away; the passage quoted under the question there
 is a way back to where it was selected. **Esc** closes the box, and so does a
 click elsewhere while nothing is typed in it.
 
-A passage of the paper can be cited from the same place. Beside the ✦,
-**Cite** puts a reference to it in the note or summary that is open, and
-**Quote** the passage itself as a quotation with its reference under it.
+A passage of the paper can be written on from the same place. Beside the ✦:
+
+- **Comment** opens the same box for what you have to say of the passage.
+  It is kept in the paper's summary, under a **Comments** heading: one item
+  to a comment, beginning with a link to the passage, which is marked on the
+  page like any passage that is cited. Click the mark to go to the comment,
+  or the link to go to the passage. A comment is ordinary text of the
+  summary — edit it or delete it there — and a summary written again by the
+  agent keeps the section as it was. This needs no agent.
+- **Highlight** marks the passage, in the text highlighter's colour. It is
+  ink like any other on the paper (see below): the eraser rubs it out, and
+  it is in the copy downloaded with ink.
 
 On a touch screen (an iPad) a selection is made with a long press and the
 handles, and the device puts its own menu by it, which a page cannot turn off.
 So there the same actions come as a bar along the bottom instead, with buttons
-a thumb can press: **✦ Ask**, **Cite**, **Quote**, and **×** to put it away.
+a thumb can press: **✦ Ask**, **Comment**, **Highlight**, and **×** to put it
+away.
 It appears once the selection stops changing, and stays while you scroll.
 
 ## Drawing on a paper

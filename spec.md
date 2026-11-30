@@ -59,7 +59,7 @@ Design for a laptop browser: quiet typography, readable text widths, resizable p
 | Area | Contents and behavior |
 | --- | --- |
 | Project sidebar | Documents and Notes sections, search, import button, new-note action, bibliography export; each document shows title, summary preview, and ingestion status. |
-| Main editor | The current note or document summary, using Markdown live preview. It opens for reading: rendered, with nothing revealed or made editable by a click, and a click on a citation opens its source. A double-click on the text, or the Edit control, starts editing at that place; Escape or Read returns. A newly created note opens for editing, and inserting a reference switches to editing. *(v0.1 had editing only, so every click placed a cursor and opened the syntax under it — in the way when most use is reading and asking the agent.)* |
+| Main editor | The current note or document summary, using Markdown live preview. It opens for reading: rendered, with nothing revealed or made editable by a click, and a click on a citation opens its source. A double-click on the text, or the Edit control, starts editing at that place; Escape or Read returns. A newly created note opens for editing. *(v0.1 had editing only, so every click placed a cursor and opened the syntax under it — in the way when most use is reading and asking the agent.)* |
 | Right source panel | PDF viewer, filename/title, page controls, zoom, search, and evidence highlights. The document scrolls continuously rather than a page at a time, and every registered mark in it is drawn, not only the one just opened. Which pages are rasterised is recomputed from the layout whenever the view moves — pages near the viewport are drawn, drawn pages are kept until far away — so no sequence of scrolls, jumps, and zooms leaves a page in view blank; a page that fails to draw says so and offers to try again. |
 | Chat drawer | Several persistent conversations with a menu to switch between them, context attachments, streaming replies, a stop button, and each turn's steps shown one line apiece in the reader's terms. A transcript view shows the same turns verbatim. |
 
@@ -152,7 +152,7 @@ Rectangles use `[x0, y0, x1, y1]` in `[0,1]`, relative to the visible page after
 
 ### Two ways to create a reference
 
-**Human selection:** select text on a single PDF page, then choose “Cite” (insert a reference) or “Quote” (insert the quotation and its reference) beside the selection. Insert the link at the last editor position. Multi-page selection is outside v0.1.
+**Human selection:** select text on a single PDF page, then choose “Comment” beside the selection and say something of the passage: a reference to it is made, and cited from the paper's summary (see *Comments and highlights* below). Multi-page selection is outside v0.1. *(v0.1 offered “Cite” and “Quote” there, which put a reference, or the quotation and its reference, at the last editor position. They were little used: what a reader wanted of a passage was to mark it and to say something of it. A reference can still be made for a selection through the API and the command line.)*
 
 The browser sends the selected text with its surrounding context and the server locates it through the same resolver the agent uses, rather than storing geometry measured in the viewer. This keeps one source of truth for coordinates and means a human selection that cannot be matched uniquely reports `ambiguous` or `not_found` exactly as an agent's would, instead of silently recording a rectangle the extraction layer disagrees with.
 
@@ -161,6 +161,24 @@ The browser sends the selected text with its surrounding context and the server 
 Normalize whitespace, common ligatures, and line-break hyphenation with an offset mapping back to extracted characters. Repeated passages require contextual disambiguation. If a unique match cannot be established, return `ambiguous` or `not_found`; do not highlight an arbitrary region. A clearly marked page-only citation may be used when precise matching is unavailable.
 
 Reference resolution validates location, not whether the passage actually supports the claim. The user assesses that by reading the evidence.
+
+### Comments and highlights
+
+*(Added after v0.1.)* Beside a selection in the paper are “Comment” and “Highlight”.
+
+A **comment** is not a record of its own. It is a reference to the passage, located by the resolver like any other, and an item citing it in a `## Comments` section of the paper's summary, made at the end of the summary if it is not there:
+
+```markdown
+## Comments
+
+- [p. 12](source:ref-034) Why is mobility exogenous here?
+```
+
+One item to a comment, beginning with the link to its passage; lines after the first are indented under the item. So a comment is edited, searched, synced and versioned as the rest of the summary is, and its passage is marked on the page and leads to the comment as every cited passage does. What would set the comments in the margin of the paper — which passage, and what was said of it — is read from the Markdown, as which note cites a reference already is. A second comment on a passage cites the reference the passage already has. A passage that cannot be located uniquely still takes the comment, which then cites the page, and says so: what was typed is not refused for the sake of where to draw a mark.
+
+The section is the reader's. A summary written again through `write_summary` without a Comments section keeps the one it had, appended as it was; a text with a section of its own is taken at its word. Comments can be there before any summary is, and are not one: the paper still counts as unsummarized.
+
+A **highlight** is ink (the text highlighter's mark: a rectangle to each line of the words, and the words), kept with the paper's strokes and not in the reference registry: it says the passage mattered, and cites nothing.
 
 ### Showing every mark
 
@@ -266,7 +284,7 @@ Keep user material as files in a movable project directory. Proposed layout:
 | `documents/<id>/original.pdf` | Original immutable PDF. |
 | `documents/<id>/metadata.json` | Identity, hash, original filename, title, page count, tags, ingestion status. |
 | `documents/<id>/pages.json` | Per-page text, character geometry, offset mapping, extraction version/warnings. |
-| `documents/<id>/summary.md` | Editable, cited summary. |
+| `documents/<id>/summary.md` | Editable, cited summary, and under `## Comments` the reader's comments on passages of the paper. |
 | `notes/*.md` | User and agent notes. |
 | `references.json` | Versioned source registry. |
 | `references.bib` | Generated BibTeX bibliography of the imported documents. |
@@ -383,7 +401,7 @@ Deferred: OCR, Word/HTML ingestion, Zotero and other reference-manager integrati
 | A5 | Ask the agent to compare the papers and write the result into a note. The saved Markdown contains registered citations that open the intended source pages. |
 | A6 | Resolve a multiline quotation and inspect the highlight at multiple zoom levels. Include a rotated/cropped PDF fixture and verify coordinates remain aligned. |
 | A7 | An ambiguous or absent quotation produces an explicit resolution failure or labeled page-only citation, never a fabricated exact highlight. |
-| A8 | Select a PDF passage manually, insert its reference into a note, restart, and return to the same highlighted passage. |
+| A8 | Select a PDF passage manually, make a reference to it (in the interface, by commenting on it), restart, and return to the same highlighted passage. |
 | A9 | Edit a note while an agent prepares a change. Both versions survive; no human text is silently overwritten. Undo cannot remove subsequent edits without conflict handling. |
 | A10 | Disconnect/reconnect chat without duplicate messages; stop a running agent task; restart the server and retain transcript and clear interrupted-run state. |
 | A11 | Without provider credentials, notes and PDFs remain usable and summaries/chat clearly indicate configuration is needed. |

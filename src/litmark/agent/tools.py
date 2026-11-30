@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..comments import keep_comments
 from ..db import Database
 from ..documents import DocumentStore
 from ..errors import InvalidInput, NotFound, RevisionConflict, WorkspaceError
@@ -771,6 +772,14 @@ class ProjectTools:
                 "error": "unregistered_references",
                 "message": _UNKNOWN_LINKS.format(links=", ".join(sorted(unknown))),
             }
+        # The reader's comments on the paper are a section of its summary, and
+        # are not lost to a summary written again without them. Read here and
+        # written under the revision check below: had they changed since, the
+        # write is refused, not made from what was read.
+        try:
+            text, comments_kept = keep_comments(self.documents.summary_text(document_id), text)
+        except WorkspaceError as exc:
+            return {"ok": False, "error": exc.code, "message": exc.message}
         try:
             revision, previous = self.documents.write_summary(
                 document_id, text, expected_revision=expected_revision
@@ -799,7 +808,13 @@ class ProjectTools:
             summary="Wrote summary",
             origin=origin,
         )
-        return {"ok": True, "document_id": document_id, "revision": revision}
+        result: dict[str, Any] = {"ok": True, "document_id": document_id, "revision": revision}
+        if comments_kept:
+            result["message"] = (
+                "The reader's comments on this paper, which your text left out, were "
+                "kept as its last section. They are theirs: leave the section as it is."
+            )
+        return result
 
     # ---------------------------------------------------------------- skill
 

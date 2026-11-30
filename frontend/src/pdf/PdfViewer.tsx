@@ -41,10 +41,11 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 import { api, type DocumentRecord } from '../api'
 import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
-import type { InkTool, Stroke } from './ink'
+import { newStrokeId, type InkTool, type Stroke } from './ink'
 import { BarIcon, BarTitle } from '../PaneHead'
 import { InkLayer, type InkMode } from './InkLayer'
 import { Overview } from './Overview'
+import { markOfRange, runsOf } from './textMark'
 import { thumbWidth } from './thumbs'
 import { useInk, type InkNews } from './useInk'
 
@@ -91,6 +92,12 @@ export interface PdfSelection {
   quote: string
   prefix: string
   suffix: string
+  /**
+   * Marks the passage, as the text highlighter would have: in its colour, and
+   * kept with the ink on the paper. Left out when it cannot be — the ink has
+   * not been read, or none of the passage was found on the page.
+   */
+  highlight?: () => void
 }
 
 export interface PdfViewerProps {
@@ -647,15 +654,33 @@ export function PdfViewer(props: PdfViewerProps) {
       }
       const whole = (layer.textContent ?? '').replace(/\s+/g, ' ')
       const at = whole.indexOf(quote)
+      // Where the passage is on the page, read now: by the time it is asked
+      // to be marked, the selection may have been let go of.
+      const frame = layer.parentElement?.querySelector('.pdf-overlay')?.getBoundingClientRect()
+      const mark =
+        inkReady && frame && selection.rangeCount > 0
+          ? markOfRange(runsOf(layer), selection.getRangeAt(0), frame)
+          : null
       props.onSelection({
         documentId: props.document.document_id,
         pageNumber,
         quote,
         prefix: at > 0 ? whole.slice(Math.max(0, at - 60), at) : '',
         suffix: at >= 0 ? whole.slice(at + quote.length, at + quote.length + 60) : '',
+        highlight: mark
+          ? () =>
+              ink.draw({
+                id: newStrokeId(),
+                page: pageNumber,
+                tool: 'text',
+                color: textColor,
+                rects: mark.rects,
+                text: mark.text,
+              })
+          : undefined,
       })
     },
-    [props.document.document_id, props.onSelection],
+    [props.document.document_id, props.onSelection, inkReady, ink.draw, textColor],
   )
 
   // By touch the handles are let go of without a release the page hears: the

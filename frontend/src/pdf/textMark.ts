@@ -16,7 +16,7 @@
  * reads one.
  */
 
-import { nearestBox, type Point, type Rect } from './ink'
+import { joinText, lineRects, nearestBox, tidyRects, type Point, type Rect } from './ink'
 
 /** A piece of the page's text, and where it is in the window. */
 export interface TextRun {
@@ -118,4 +118,67 @@ export function between(
     if (rect.width >= 0.5 && rect.height >= 0.5) boxes.push(boxOf(rect))
   }
   return { boxes, pieces }
+}
+
+/** What a mark over text keeps: a rectangle to each line of it, and its words. */
+export interface MarkedText {
+  rects: Rect[]
+  text: string
+}
+
+/**
+ * What lies between two places in the text, as a mark keeps it: where each
+ * line of it is, in fractions of the page — `page` being where the page is in
+ * the window — and what it says.
+ */
+export function markBetween(
+  runs: readonly TextRun[],
+  one: TextPlace,
+  other: TextPlace,
+  page: DOMRect,
+): MarkedText {
+  const { boxes, pieces } = between(runs, one, other)
+  return {
+    rects: tidyRects(
+      lineRects(
+        boxes.map(([x0, y0, x1, y1]): Rect => [
+          (x0 - page.left) / page.width,
+          (y0 - page.top) / page.height,
+          (x1 - page.left) / page.width,
+          (y1 - page.top) / page.height,
+        ]),
+        page.height / page.width,
+      ),
+    ),
+    text: joinText(pieces),
+  }
+}
+
+/**
+ * A passage selected with the cursor, as the text highlighter would have
+ * marked it: the same pieces, read the same way, so a mark made from a
+ * selection and one drawn with the pen over the same words are the same mark.
+ */
+export function markOfRange(
+  runs: readonly TextRun[],
+  range: Range,
+  page: DOMRect,
+): MarkedText | null {
+  let from: TextPlace | null = null
+  let to: TextPlace | null = null
+  runs.forEach((run, index) => {
+    if (!range.intersectsNode(run.node)) return
+    const length = run.node.data.length
+    from ??= {
+      run: index,
+      offset: run.node === range.startContainer ? Math.min(range.startOffset, length) : 0,
+    }
+    to = {
+      run: index,
+      offset: run.node === range.endContainer ? Math.min(range.endOffset, length) : length,
+    }
+  })
+  if (!from || !to || page.width <= 0 || page.height <= 0) return null
+  const mark = markBetween(runs, from, to, page)
+  return mark.rects.length > 0 ? mark : null
 }

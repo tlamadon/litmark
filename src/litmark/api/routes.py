@@ -91,6 +91,16 @@ class SummarySave(BaseModel):
     expected_revision: str | None = None
 
 
+class CommentCreate(BaseModel):
+    """What the reader said of a passage selected on one page of a paper."""
+
+    page_number: int
+    quote: str = Field(min_length=1, max_length=10_000)
+    prefix: str | None = Field(default=None, max_length=500)
+    suffix: str | None = Field(default=None, max_length=500)
+    text: str = Field(min_length=1, max_length=10_000)
+
+
 class InkSave(BaseModel):
     """Every stroke on a paper, as the window holds them after its last change."""
 
@@ -526,6 +536,20 @@ def build_router() -> APIRouter:
         )
         services.documents.set_summary_status(document_id, "ready")
         return {"document_id": document_id, "revision": revision}
+
+    @router.post("/documents/{document_id}/comments", status_code=201)
+    async def add_comment(
+        request: Request, document_id: str, body: CommentCreate
+    ) -> dict[str, Any]:
+        """Keep a comment on a passage: a reference to it, cited from the summary."""
+        return services_of(request).comment_on(
+            document_id,
+            page_number=body.page_number,
+            quote=body.quote,
+            text=body.text,
+            prefix=body.prefix,
+            suffix=body.suffix,
+        )
 
     @router.post("/documents/{document_id}/extract")
     async def reextract(request: Request, document_id: str) -> dict[str, Any]:

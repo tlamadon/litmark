@@ -24,10 +24,11 @@ from .spaces import Spaces
 from . import downloads
 from .agent.tools import AGENT, ProjectTools
 from .bibliography import Bibliography, build_bibliography
+from .comments import add_comment
 from .db import Database
 from .documents import DocumentStore, normalize_tags
 from .downloads import Permissions
-from .errors import InvalidInput, WorkspaceError
+from .errors import InvalidInput, RevisionConflict, WorkspaceError
 from .events import (
     DOCUMENT_UPDATED,
     FILE_CHANGED,
@@ -42,9 +43,17 @@ from .gitsync import GitError, GitSync
 from .ink import InkStore
 from .jobs import JobQueue
 from .papersync import PaperSync
-from .references import ReferenceStore, citations_by_reference
+from .references import (
+    PAGE_ONLY,
+    RESOLVED,
+    Reference,
+    ReferenceStore,
+    citations_by_reference,
+    find_page,
+    locate_quote,
+)
 from .storage import BlobStore, StorageMisconfigured, open_store, storage_settings
-from .workspace import Workspace, atomic_write_text
+from .workspace import Workspace, atomic_write_text, revision_of
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +198,113 @@ class Services:
     def _announce_change(self, change: dict[str, Any]) -> None:
         """An edit from outside this application's own runs: show it everywhere."""
         self.bus.publish(FILE_CHANGED, change)
+
+    def comment_on(
+        self,
+        document_id: str,
+        *,
+        page_number: int,
+        quote: str,
+        text: str,
+        prefix: str | None = None,
+        suffix: str | None = None,
+    ) -> dict[str, Any]:
+        """Set down what the reader said of a passage of a paper.
+
+        Two things the project already keeps, and nothing new: a reference to
+        the passage, located as any human selection is, and an item citing it
+        in the Comments section of the paper's summary (see `comments.py`).
+
+        A passage that cannot be located — repeated on the page, or not in its
+        extracted text — still takes the comment, which then cites the page:
+        what was typed is not refused for the sake of where to draw a mark.
+        """
+        comment = text.strip()
+        if not comment:
+            raise InvalidInput("A comment has to say something.")
+        document = self.documents.get(document_id)
+        page = find_page(self.documents.extraction(document_id), page_number)
+        match = locate_quote(page, quote, prefix=prefix, suffix=suffix)
+        located = match.ok and bool(match.rects)
+        message = (
+            None
+            if located
+            else (
+                "The passage could not be located on the page, so the comment "
+                f"cites the page only. {match.message or ''}".strip()
+            )
+        )
+        # A passage already referred to — commented on before, or cited by a
+        # note — is the same passage: one mark on the page, and what is said
+        # of it found together.
+        rects = [[round(value, 5) for value in rect] for rect in match.rects] if located else []
+        reference = next(
+            (
+                known
+                for known in self.references.all().values()
+                if located
+                and known.document_id == document_id
+                and known.document_sha256 == document.sha256
+                and known.page_number == page.page_number
+                and known.rects == rects
+            ),
+            None,
+        )
+        made = reference is None
+        if reference is None:
+            reference = self.references.add(
+                Reference(
+                    reference_id="",  # given by the registry, as it is written
+                    document_id=document_id,
+                    document_sha256=document.sha256,
+                    page_number=page.page_number,
+                    page_label=page.page_label,
+                    status=RESOLVED if located else PAGE_ONLY,
+                    quote=(match.quote if located else None) or " ".join(quote.split()) or None,
+                    prefix=prefix,
+                    suffix=suffix,
+                    rects=rects,
+                    note=message,
+                )
+            )
+        link = f"[p. {page.page_label or page.page_number}](source:{reference.reference_id})"
+        try:
+            revision = self._append_comment(document_id, link, comment)
+        except Exception:
+            # No comment was written: a reference made for it cites nothing, and is not kept.
+            if made:
+                self.references.remove(reference.reference_id)
+            raise
+        # Every window showing this summary, this one too, reads it again.
+        self.bus.publish(
+            FILE_CHANGED,
+            {"target_kind": "summary", "target_id": document_id, "revision": revision},
+        )
+        return {
+            "document_id": document_id,
+            "revision": revision,
+            "reference": reference.api_json(),
+            "message": message,
+        }
+
+    def _append_comment(self, document_id: str, link: str, comment: str) -> str:
+        """Add the comment to the summary as it now is, whoever else is writing it."""
+        attempts = 5
+        while True:
+            current = self.documents.summary_text(document_id)
+            try:
+                revision, _previous = self.documents.write_summary(
+                    document_id,
+                    add_comment(current, link, comment),
+                    expected_revision=revision_of(current) if current is not None else None,
+                )
+            except RevisionConflict:
+                # Written between the reading and the writing: read it again.
+                attempts -= 1
+                if attempts == 0:
+                    raise
+            else:
+                return revision
 
     def import_paper(
         self,

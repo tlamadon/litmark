@@ -7,10 +7,13 @@
  * session on screen, with the passage attached and where it was found said,
  * so the chat keeps the whole record and is where the answer is read.
  *
- * A passage of the paper can also be cited from there: beside the ✦, Cite
- * puts a reference to it in the text that is open, and Quote the quotation
- * with its reference. They used to be a bar across the top of the paper,
- * which pushed the page down under the selection each time it appeared.
+ * A passage of the paper can also be written on from there. Beside the ✦,
+ * Comment opens the same box for what the reader has to say of the passage,
+ * which is kept in the paper's summary with a reference to it; and Highlight
+ * marks the passage, as the text highlighter does. (Cite and Quote were
+ * there before these, putting a reference in the text that was open: they
+ * were little used, and what a reader wanted of a passage was to mark it and
+ * to say something of it.)
  *
  * It works from the selection the browser holds, wherever that is, rather
  * than from inside the editor or the viewer: the two panes are drawn by
@@ -20,6 +23,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import type { SelectionIn } from './api'
+import type { PdfSelection } from './pdf/PdfViewer'
 import { MicButton, stopDictation } from './speech'
 import { SELECTION_SETTLES_MS, touchFirst } from './touch'
 
@@ -30,6 +34,8 @@ export type AskPane = 'text' | 'paper'
 export interface Passage {
   quote: string
   in: SelectionIn | null
+  /** In the paper: the selection there, which a comment or a mark is made from. */
+  paper?: PdfSelection
 }
 
 export interface AskAboutProps {
@@ -40,10 +46,12 @@ export interface AskAboutProps {
   /** Send it. Resolves to whether it was taken. */
   onAsk: (prompt: string, passage: Passage) => Promise<boolean>
   /**
-   * Put a reference to the passage selected in the paper into the text that
-   * is open, with the quotation or without. Left out when no text is open.
+   * Keep what the reader says of a passage of the paper. Resolves to whether
+   * it was kept.
    */
-  onCite?: (withQuote: boolean) => void
+  onComment?: (comment: string, passage: Passage) => Promise<boolean>
+  /** Mark a passage of the paper. */
+  onHighlight?: (passage: Passage) => void
   /**
    * The box for the request is set along the top of the window rather than by
    * the passage: on a phone, where the keyboard takes the lower half of the
@@ -107,8 +115,13 @@ export function AskAbout(props: AskAboutProps) {
   // by the selection itself.
   const bar = offer !== null && touchFirst()
   // The box, once it is: the passage as it was when the box opened — what is
-  // selected is let go of as soon as the typing starts.
-  const [asking, setAsking] = useState<{ passage: Passage; at: Place } | null>(null)
+  // selected is let go of as soon as the typing starts — and what the box is
+  // for: a request to the agent, or a comment of the reader's own.
+  const [asking, setAsking] = useState<{
+    passage: Passage
+    at: Place
+    kind: 'ask' | 'comment'
+  } | null>(null)
   const [prompt, setPrompt] = useState('')
   const [sending, setSending] = useState(false)
   const [refused, setRefused] = useState(false)
@@ -123,12 +136,14 @@ export function AskAbout(props: AskAboutProps) {
   const offered = useRef<HTMLDivElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
 
-  const open = (): void => {
-    if (!latest.current.available || state.current.sending) return
+  const open = (kind: 'ask' | 'comment' = 'ask'): void => {
+    if (state.current.sending) return
+    if (kind === 'ask' && !latest.current.available) return
     const at = state.current.offer ?? locate()
     const passage = at ? (at.passage ?? latest.current.passageIn(at.pane)) : null
     if (!at || !passage) return
-    setAsking({ passage, at })
+    if (kind === 'comment' && (!passage.paper || !latest.current.onComment)) return
+    setAsking({ passage, at, kind })
     setOffer(null)
     setPrompt('')
     setRefused(false)
@@ -149,9 +164,16 @@ export function AskAbout(props: AskAboutProps) {
       Boolean(box.current?.contains(target) || offered.current?.contains(target))
 
     /** Whether there is anything to offer for a passage in this pane. */
-    const offers = (pane: AskPane): boolean =>
-      latest.current.passageIn(pane) !== null &&
-      (latest.current.available || (pane === 'paper' && Boolean(latest.current.onCite)))
+    const offers = (pane: AskPane): boolean => {
+      const passage = latest.current.passageIn(pane)
+      if (passage === null) return false
+      if (latest.current.available) return true
+      // With no agent to ask, a passage of the paper can still be written on.
+      return (
+        passage.paper !== undefined &&
+        Boolean(latest.current.onComment || (latest.current.onHighlight && passage.paper.highlight))
+      )
+    }
 
     let settle: number | null = null
     /** Offer the selection as it stands, once what made it has been taken in. */
@@ -237,7 +259,7 @@ export function AskAbout(props: AskAboutProps) {
     const width = node.offsetWidth
     node.style.left = `${clamp(offer.x + 4, 4, window.innerWidth - width - 4)}px`
     node.style.top = `${clamp(offer.top - OFFER_HEIGHT - 2, 4, window.innerHeight - OFFER_HEIGHT - 4)}px`
-  }, [offer, props.available, props.onCite, bar])
+  }, [offer, props.available, props.onComment, props.onHighlight, bar])
 
   useEffect(() => {
     if (asking) input.current?.focus()
@@ -268,7 +290,11 @@ export function AskAbout(props: AskAboutProps) {
     stopDictation()
     setSending(true)
     setRefused(false)
-    const taken = await props.onAsk(request, asking.passage).catch(() => false)
+    const taken = await (
+      asking.kind === 'comment'
+        ? (props.onComment?.(request, asking.passage) ?? Promise.resolve(false))
+        : props.onAsk(request, asking.passage)
+    ).catch(() => false)
     setSending(false)
     if (taken) close()
     // Not taken: the words are kept, to be sent again.
@@ -277,15 +303,19 @@ export function AskAbout(props: AskAboutProps) {
 
   const shortcut = `${IS_MAC ? 'Cmd' : 'Ctrl'}-K`
   const canAsk = props.available
-  const canCite = offer?.pane === 'paper' && props.onCite !== undefined
-  const cite = (withQuote: boolean): void => {
+  // What is offered is offered for the passage as it was then.
+  const passageOffered = offer ? (offer.passage ?? props.passageIn(offer.pane)) : null
+  const canComment = Boolean(passageOffered?.paper) && props.onComment !== undefined
+  const canHighlight = Boolean(passageOffered?.paper?.highlight) && props.onHighlight !== undefined
+  const highlight = (): void => {
     setOffer(null)
-    props.onCite?.(withQuote)
+    if (passageOffered) props.onHighlight?.(passageOffered)
   }
+  const commenting = asking?.kind === 'comment'
 
   return (
     <>
-      {offer && !asking && (canAsk || canCite) && (
+      {offer && !asking && (canAsk || canComment || canHighlight) && (
         <div
           ref={offered}
           class={bar ? 'passage-offer bar' : 'passage-offer'}
@@ -301,30 +331,30 @@ export function AskAbout(props: AskAboutProps) {
               data-action="ask-about"
               title={`Ask the agent about this passage (${shortcut})`}
               aria-label="Ask the agent about this passage"
-              onClick={open}
+              onClick={() => open('ask')}
             >
               {bar ? '✦ Ask' : '✦'}
             </button>
           )}
-          {canCite && (
-            <>
-              <button
-                type="button"
-                data-action="cite"
-                title="Put a reference to this passage in the text"
-                onClick={() => cite(false)}
-              >
-                Cite
-              </button>
-              <button
-                type="button"
-                data-action="quote"
-                title="Put this passage in the text as a quotation, with its reference"
-                onClick={() => cite(true)}
-              >
-                Quote
-              </button>
-            </>
+          {canComment && (
+            <button
+              type="button"
+              data-action="comment"
+              title="Say something of this passage, kept in the paper's summary"
+              onClick={() => open('comment')}
+            >
+              Comment
+            </button>
+          )}
+          {canHighlight && (
+            <button
+              type="button"
+              data-action="highlight"
+              title="Mark this passage on the page"
+              onClick={highlight}
+            >
+              Highlight
+            </button>
           )}
           {bar && (
             <button
@@ -343,7 +373,10 @@ export function AskAbout(props: AskAboutProps) {
           ref={box}
           class={props.docked ? 'ask-box docked' : 'ask-box'}
           role="dialog"
-          aria-label="Ask the agent about the selected passage"
+          aria-label={
+            commenting ? 'Comment on the selected passage' : 'Ask the agent about the selected passage'
+          }
+          data-kind={asking.kind}
           style={props.docked ? undefined : { width: `${BOX_WIDTH}px` }}
           onSubmit={(event) => {
             event.preventDefault()
@@ -359,8 +392,8 @@ export function AskAbout(props: AskAboutProps) {
             ref={input}
             rows={2}
             value={prompt}
-            placeholder="Ask about this passage…"
-            aria-label="What to ask about the passage"
+            placeholder={commenting ? 'Say something of this passage…' : 'Ask about this passage…'}
+            aria-label={commenting ? 'What to say of the passage' : 'What to ask about the passage'}
             disabled={sending}
             onInput={(event) => setPrompt((event.target as HTMLTextAreaElement).value)}
             onKeyDown={(event) => {
@@ -380,12 +413,16 @@ export function AskAbout(props: AskAboutProps) {
           <div class="ask-actions">
             <span class={refused || micError ? 'hint refused' : 'hint'}>
               {refused
-                ? 'That could not be sent.'
+                ? commenting
+                  ? 'That could not be kept.'
+                  : 'That could not be sent.'
                 : micError
                   ? micError
                   : sending
-                  ? 'Sending…'
-                    : 'Enter to send · Esc to close'}
+                    ? commenting
+                      ? 'Keeping…'
+                      : 'Sending…'
+                    : `Enter to ${commenting ? 'keep' : 'send'} · Esc to close`}
             </span>
             <button type="button" class="ghost" onClick={close}>
               Cancel
@@ -397,7 +434,7 @@ export function AskAbout(props: AskAboutProps) {
               disabled={sending}
             />
             <button type="submit" class="primary" disabled={sending || !prompt.trim()}>
-              Ask
+              {commenting ? 'Keep' : 'Ask'}
             </button>
           </div>
         </form>
