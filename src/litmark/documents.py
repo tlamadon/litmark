@@ -458,15 +458,33 @@ class DocumentStore:
         pdf = self._workspace.resolve_inside(self.pdf_path(document_id))
         try:
             extraction = extract_pdf(pdf)
-        except ExtractionError as exc:
-            failure = exc
+            atomic_write_text(
+                self.pages_path(document_id),
+                json.dumps(extraction.to_json(), ensure_ascii=False) + "\n",
+            )
+        except Exception as exc:  # noqa: BLE001 - whatever it was, the paper is not left "running"
+            # What extraction knows how to fail on says so itself. Anything
+            # else is a fault here, in a library under it or in the file, and
+            # is the same to the reader: this paper's text was not read. It
+            # used to leave the paper marked as being read for ever, with
+            # nothing to say why and nothing to try again from.
+            if isinstance(exc, ExtractionError):
+                kind, error = exc.kind, str(exc)
+            else:
+                log.exception("Extraction of %s stopped on an error it did not expect", document_id)
+                kind = "crashed"
+                error = (
+                    "Extraction stopped on an error it did not expect: "
+                    f"{type(exc).__name__}: {exc}. The original file is stored and can "
+                    "still be read; extracting again will fail the same way until that is fixed."
+                )
 
             def failed(document: Document) -> None:
                 document.extraction = {
                     **document.extraction,
                     "status": FAILED,
-                    "kind": failure.kind,
-                    "error": str(failure),
+                    "kind": kind,
+                    "error": error,
                     "completed_at": utcnow(),
                 }
                 document.summary = {
@@ -476,12 +494,8 @@ class DocumentStore:
                 }
 
             self.update(document_id, failed)
-            return {"status": FAILED, "error": str(exc), "kind": exc.kind}
+            return {"status": FAILED, "error": error, "kind": kind}
 
-        atomic_write_text(
-            self.pages_path(document_id),
-            json.dumps(extraction.to_json(), ensure_ascii=False) + "\n",
-        )
         self._extraction_cache.pop(document_id, None)
 
         def finished(document: Document) -> None:

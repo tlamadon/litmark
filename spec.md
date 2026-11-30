@@ -100,7 +100,7 @@ For each upload:
 6. Make the PDF available for reading as soon as it is stored.
 7. Queue a short summary when extraction and agent configuration permit it.
 
-Track extraction and summary status separately: a summary failure must not make a readable PDF look unavailable. Expose progress, retry, and a useful error message. Blank, image-only, encrypted, or partly unreadable PDFs must not silently produce confident summaries. Flag affected pages and distinguish partial extraction from a genuinely blank page where possible.
+Track extraction and summary status separately: a summary failure must not make a readable PDF look unavailable. Expose progress, retry, and a useful error message. Blank, image-only, encrypted, or partly unreadable PDFs must not silently produce confident summaries. Flag affected pages and distinguish partial extraction from a genuinely blank page where possible. *(Added after v0.1.)* Extraction that stops for any reason — not only one it knows how to report — marks the document failed, with what stopped it, so that it is never left marked as running and can be tried again. A page that gives no usable `/MediaBox`, its own or inherited, is read as US Letter, as PDF.js displays it, and says so in its warnings; one such page (a cover sheet a distributor puts in front of a working paper) must not keep the rest of the document from being read.
 
 Default summaries are editable Markdown, approximately 150–250 words, covering:
 

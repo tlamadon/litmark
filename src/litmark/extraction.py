@@ -17,6 +17,7 @@ values are never stored.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import unicodedata
@@ -448,6 +449,68 @@ def _gap_box(
 
 # ---------------------------------------------------------------- extraction
 
+# The size a page is taken to have when its PDF does not say: what PDF.js
+# shows such a page at, and pdfminer reads its characters against.
+US_LETTER = (0.0, 0.0, 612.0, 792.0)
+
+
+def _is_box(value: Any) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 4
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _open_pages(pdf: Any, pages: list[Any]) -> set[int]:
+    """Build the pages of an open PDF, each with a size; say which had none of their own.
+
+    A page is required to have a ``/MediaBox``, its own or its parent's, and
+    some do not: a cover sheet put in front of a working paper by whoever
+    distributes it, for one. pdfminer and PDF.js both take such a page to be
+    US Letter. pdfplumber does not: it reads the box as written to build each
+    page, and it builds every page of the file at once — so one page with no
+    box stopped the whole paper from being read, and stopped the file from
+    being closed as well.
+
+    So the pages are built here instead, one at a time, each given US Letter
+    first if it says nothing usable of its size. They are added to ``pages``
+    as they are built, so that whatever happens the caller has the ones there
+    are to close (see `_close`).
+    """
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.pdftypes import resolve1
+    from pdfplumber.page import Page
+
+    sized: set[int] = set()
+    doctop: float = 0
+    for number, page_obj in enumerate(PDFPage.create_pages(pdf.doc), start=1):
+        if not _is_box(resolve1(page_obj.attrs.get("MediaBox"))):
+            page_obj.attrs["MediaBox"] = list(US_LETTER)
+            page_obj.mediabox = US_LETTER
+            if not _is_box(resolve1(page_obj.attrs.get("CropBox"))):
+                page_obj.attrs.pop("CropBox", None)
+                page_obj.cropbox = US_LETTER
+            sized.add(number)
+        page = Page(pdf, page_obj, page_number=number, initial_doctop=doctop)
+        pages.append(page)
+        doctop += page.height
+    return sized
+
+
+def _close(pdf: Any, pages: list[Any]) -> None:
+    """Let go of an open PDF and the pages built from it.
+
+    Not pdfplumber's own closing, which builds its list of pages in order to
+    close them — and so fails on the very file the pages were built here for.
+    """
+    for page in pages:
+        with contextlib.suppress(Exception):
+            page.close()
+    if not getattr(pdf, "stream_is_external", False):
+        with contextlib.suppress(Exception):
+            pdf.stream.close()
+
 
 def extract_pdf(path: Path) -> DocumentExtraction:
     """Extract page text and character geometry. CPU-heavy; run off the loop."""
@@ -458,7 +521,7 @@ def extract_pdf(path: Path) -> DocumentExtraction:
     labels = _page_labels(path)
 
     try:
-        pdf_context = pdfplumber.open(str(path))
+        pdf = pdfplumber.open(str(path))
     except PDFPasswordIncorrect as exc:
         raise ExtractionError(
             "This PDF is encrypted and cannot be opened without its password. "
@@ -472,11 +535,26 @@ def extract_pdf(path: Path) -> DocumentExtraction:
         ) from exc
 
     pages: list[PageExtraction] = []
-    with pdf_context as pdf:
-        for index, page in enumerate(pdf.pages, start=1):
-            pages.append(_extract_page(page, index, labels))
+    opened: list[Any] = []
+    try:
+        try:
+            sized = _open_pages(pdf, opened)
+        except Exception as exc:  # noqa: BLE001 - surfaced verbatim to the user
+            raise ExtractionError(
+                f"The pages of this PDF could not be read: {type(exc).__name__}: {exc}",
+                kind="malformed",
+            ) from exc
+        for index, page in enumerate(opened, start=1):
+            extracted = _extract_page(page, index, labels)
+            if index in sized:
+                extracted.warnings.append(
+                    "This page does not say what size it is; it is read as US Letter."
+                )
+            pages.append(extracted)
         if not pages:
             warnings.append("The PDF reports no pages.")
+    finally:
+        _close(pdf, opened)
 
     empty = [p.page_number for p in pages if p.char_count == 0]
     if empty and len(empty) == len(pages):
