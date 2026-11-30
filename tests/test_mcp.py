@@ -70,6 +70,18 @@ def changes(client: TestClient) -> list[dict[str, Any]]:
 # ------------------------------------------------------------- the way in
 
 
+def test_the_page_is_told_that_mcp_is_on_and_never_the_token(outside):
+    told = outside.get("/api/state")
+    assert told.json()["mcp"] == {"enabled": True}
+    assert TOKEN not in told.text
+
+
+def test_the_page_is_told_that_mcp_is_off(services):
+    with TestClient(create_app(services), base_url=BASE) as client:
+        client.headers.update({TOKEN_HEADER: services.session_token})
+        assert client.get("/api/state").json()["mcp"] == {"enabled": False}
+
+
 def test_without_a_token_nothing_is_served(services):
     with TestClient(create_app(services), base_url=BASE) as client:
         response = rpc(client, "tools/list")

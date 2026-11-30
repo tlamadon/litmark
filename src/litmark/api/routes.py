@@ -237,6 +237,8 @@ def build_router() -> APIRouter:
         payload = services_of(request).project_state()
         # Whether there is a session to sign out of.
         payload["auth"] = {"password": bool(getattr(request.app.state, "password_enabled", False))}
+        # Whether sessions elsewhere can reach the project: said, never the token.
+        payload["mcp"] = {"enabled": bool(getattr(request.app.state, "mcp_enabled", False))}
         return payload
 
     @router.get("/version")

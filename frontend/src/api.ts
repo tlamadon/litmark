@@ -218,6 +218,8 @@ export interface ProjectState {
   settings?: { downloads: DownloadMode }
   /** Whether the server asks for a password, and so has a session to end. */
   auth?: { password: boolean }
+  /** Whether the server answers MCP: it was started with a token for it. */
+  mcp?: { enabled: boolean }
 }
 
 export interface PageRecord {

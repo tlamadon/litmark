@@ -101,6 +101,7 @@ import {
   workspaceInAddress,
   type SessionView,
 } from './Sessions'
+import { Setup } from './Setup'
 import { SessionPanel } from './SessionPanel'
 import { Related, Sidebar, type Subject } from './Sidebar'
 import { UNTAGGED } from './Tags'
@@ -2424,6 +2425,7 @@ export function App() {
             onRename={renameWorkspace}
             onPutAway={(id, away) => void putAwayWorkspace(id, away)}
             onDelete={deleteWorkspace}
+            setup={<Setup root={state.project.root} mcp={state.mcp?.enabled ?? null} sync={sync} />}
             // What is about the project and this window, where the bar has no room for it.
             foot={
               widths.phone ? (

@@ -16,6 +16,7 @@ import { useMemo, useRef, useState } from 'preact/hooks'
 
 import { api, ApiError, type DocumentRecord } from './api'
 import { bookmarklet, offeredIn } from './bookmarklet'
+import { BOOKMARKED_KEY } from './setupItems'
 
 type Outcome =
   | { kind: 'asking' }
@@ -143,6 +144,15 @@ export function AddPaper() {
             class="bookmarklet"
             href={bookmarklet(window.location.origin)}
             title="Drag this to the bookmarks bar"
+            // Dragged out of the page: taken, as far as a page can tell. The
+            // page of workspaces says so (see `setupItems.ts`).
+            onDragEnd={() => {
+              try {
+                window.localStorage.setItem(BOOKMARKED_KEY, new Date().toISOString())
+              } catch {
+                /* a browser that keeps nothing: it is only not remembered */
+              }
+            }}
             // Pressed here it would send this page; it is for dragging.
             onClick={(event) => {
               event.preventDefault()

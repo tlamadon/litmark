@@ -42,6 +42,8 @@ export interface HomeProps {
   onPutAway: (id: string, away: boolean) => void
   /** Forget a workspace. Its conversations are kept. */
   onDelete: (id: string) => Promise<void>
+  /** What there is to set up around the project, and where each stands. */
+  setup?: ComponentChildren
   /** What is about the project and this window, where the top bar has no room for it. */
   foot?: ComponentChildren
 }
@@ -101,6 +103,7 @@ export function Home(props: HomeProps) {
         </details>
       )}
 
+      {props.setup}
       {props.foot && <footer class="sheet-foot home-foot">{props.foot}</footer>}
     </main>
   )

@@ -184,6 +184,18 @@ Workspaces share one library: the same papers, notes and summarizing skill.
 A project used before there were workspaces has one made for each of its
 sessions the first time it is opened.
 
+At the foot of that page, under **Set up**, are four things around the project
+that none of the work needs but each adds something: the **bookmark** that
+sends a paper in from its own page, **MCP** for sessions elsewhere, **paper
+storage**, and **git sync**. Each has a mark for where it stands — filled when
+it is in place, a ring when it is not, half when only part of it is (a
+repository with no remote), red when it is set up and not working — and
+opens on what to do about it: the lines to type or to put in `project.toml`,
+with this project's folder and this server's address filled in. They are set
+from outside the page (a bookmarks bar, the server's environment, the project
+file, a terminal), so it shows how rather than doing it. Whether the bookmark
+was taken is only what this browser remembers of your dragging it.
+
 ## Conversations
 
 A workspace holds as many conversations as you like, and they do not wait

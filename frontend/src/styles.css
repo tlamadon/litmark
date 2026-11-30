@@ -5609,6 +5609,132 @@ button.import.filters.on {
   margin-top: auto;
 }
 
+/* What there is to set up around the project: at the foot of the page, under
+   the workspaces however few they are. Four of them, side by side where
+   there is room; each opens on what to do about it. */
+.setup {
+  margin-top: auto;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+}
+
+.setup + .home-foot {
+  margin-top: 0;
+}
+
+.setup h3 {
+  margin: 0 0 0.6rem;
+  font-weight: 600;
+}
+
+.setup-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  align-items: start;
+  gap: 0.6rem;
+}
+
+.setup-item {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--panel);
+  min-width: 0;
+}
+
+.setup-item summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.1rem 0.5rem;
+  padding: 0.55rem 0.7rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.setup-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.setup-name {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.setup-says {
+  grid-column: 2;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* Where it stands, said by a mark as well as in words: filled when in place,
+   a ring when not, half of one, and the colour of a warning when it is set
+   up and not working. */
+.setup-mark {
+  width: 0.62rem;
+  height: 0.62rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  box-sizing: border-box;
+}
+
+.setup-item.on .setup-mark {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.setup-item.partial .setup-mark {
+  border-color: var(--ok);
+  background: linear-gradient(90deg, var(--ok) 50%, transparent 50%);
+}
+
+.setup-item.problem .setup-mark {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.setup-item.problem .setup-says {
+  color: var(--danger);
+}
+
+.setup-how {
+  padding: 0 0.7rem 0.7rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.setup-how p {
+  margin: 0 0 0.5rem;
+}
+
+.setup-how p:last-child {
+  margin-bottom: 0;
+}
+
+.setup-how pre {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font: 0.76rem/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* Said to a screen reader, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Where something is opened from: said to be that, with the way out of it. */
 .open-head {
   display: flex;

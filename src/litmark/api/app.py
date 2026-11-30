@@ -102,6 +102,7 @@ def create_app(
     app.state.services = services
     app.state.dev_origin = dev_origin
     app.state.password_enabled = bool(password)
+    app.state.mcp_enabled = bool(mcp_token)
     app.state.update_check = update_check
     tickets = UploadTickets()
     mcp_endpoint: object | None = None
