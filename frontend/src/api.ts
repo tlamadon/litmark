@@ -212,6 +212,8 @@ export interface ProjectState {
   tags: TagCount[]
   notes: NoteSummary[]
   conversations: ConversationSummary[]
+  /** The lines of work in the project, the one used latest first. */
+  workspaces?: WorkspaceSummary[]
   latest_seq: number
   settings?: { downloads: DownloadMode }
   /** Whether the server asks for a password, and so has a session to end. */
@@ -322,6 +324,26 @@ export interface ConversationSummary {
   /** Chosen for this session; null is the project's default. */
   model?: string | null
   effort?: string | null
+  /** The workspace it is had in; null is one in no workspace. */
+  workspace_id?: string | null
+}
+
+/**
+ * A workspace: one line of work in the project, opened as a project is in a
+ * writing tool. It keeps what was on screen in it, and has its own
+ * conversations — those whose `workspace_id` is its own.
+ */
+export interface WorkspaceSummary {
+  workspace_id: string
+  /** Empty until the reader names it. */
+  title: string
+  untitled?: boolean
+  /** What was on screen in it, as a window last left it; read with `readView`. */
+  view?: unknown
+  /** Put away: off the page of workspaces, with nothing of it gone. */
+  closed?: boolean
+  created_at: string
+  updated_at: string
 }
 
 export interface RunUsage {
@@ -627,27 +649,53 @@ export const api = {
   conversation: (id: string) => request<Conversation>(`/conversations/${encodeURIComponent(id)}`),
   listConversations: () =>
     request<{ conversations: ConversationSummary[] }>('/conversations'),
-  createConversation: (title?: string) =>
+  /** A new conversation, in a workspace where one is named. */
+  createConversation: (workspaceId?: string | null) =>
     request<Conversation>('/conversations', {
       method: 'POST',
+      body: JSON.stringify(workspaceId ? { workspace_id: workspaceId } : {}),
+    }),
+  /** Bring a conversation into a workspace, from another or from none. */
+  moveConversation: (id: string, workspaceId: string) =>
+    request<ConversationSummary>(`/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ workspace_id: workspaceId }),
+    }),
+  listWorkspaces: () => request<{ workspaces: WorkspaceSummary[] }>('/workspaces'),
+  /** A new workspace, with a conversation to begin in. */
+  createWorkspace: (title?: string) =>
+    request<{ workspace: WorkspaceSummary; conversation: ConversationSummary }>('/workspaces', {
+      method: 'POST',
       body: JSON.stringify(title ? { title } : {}),
+    }),
+  renameWorkspace: (id: string, title: string) =>
+    request<WorkspaceSummary>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
+  /** Put a workspace away, or bring it back. Nothing of it is deleted. */
+  setWorkspaceClosed: (id: string, closed: boolean) =>
+    request<WorkspaceSummary>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ closed }),
+    }),
+  /** Forget a workspace. Its conversations are kept, in no workspace. */
+  deleteWorkspace: (id: string) =>
+    request<{ workspace_id: string; deleted: boolean; conversations: string[] }>(
+      `/workspaces/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  /** Remember what is on screen in a workspace. Sent even as the page is left. */
+  saveWorkspaceView: (id: string, view: unknown) =>
+    request<void>(`/workspaces/${encodeURIComponent(id)}/view`, {
+      method: 'PUT',
+      body: JSON.stringify({ view }),
+      keepalive: true,
     }),
   renameConversation: (id: string, title: string) =>
     request<ConversationSummary>(`/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify({ title }),
-    }),
-  /** Remember what is on screen with a session. Sent even as the page is left. */
-  saveView: (id: string, view: unknown) =>
-    request<void>(`/conversations/${encodeURIComponent(id)}/view`, {
-      method: 'PUT',
-      body: JSON.stringify({ view }),
-      keepalive: true,
-    }),
-  setClosed: (id: string, closed: boolean) =>
-    request<ConversationSummary>(`/conversations/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ closed }),
     }),
   deleteConversation: (id: string) =>
     request<{ conversation_id: string; deleted: boolean }>(

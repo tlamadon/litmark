@@ -8,7 +8,7 @@ that can search the project and edit its files.
 
 ![A note with its citations on the left, the cited paper with the passages highlighted in the middle, and the agent's answer on the right](docs/screenshots/reading.png)
 
-![The library: every paper as a card, named by author and year, with tags to filter by and sessions along the top](docs/screenshots/library.png)
+![The library: every paper as a card, named by author and year, with tags to filter by](docs/screenshots/library.png)
 
 <sub>The papers in these screenshots are invented.</sub>
 
@@ -30,8 +30,9 @@ that can search the project and edit its files.
 - **An agent that reads the papers.** Ask a question and it searches, reads the
   pages it needs, quotes them, and edits your notes — every step shown, every
   edit listed with an undo.
-- **[Sessions](#sessions).** Several lines of work side by side, each with its
-  own conversation and its own place: the note, the paper, the page.
+- **[Workspaces](#workspaces).** Several lines of work, each opened like a
+  project in a writing tool, with its own conversations and its own place:
+  the note, the paper, the page.
 - **A memory for other Claude sessions, and a command line.** A session
   elsewhere can recall what the library holds and add to it
   [over MCP](#a-memory-for-other-sessions-mcp); so can you,
@@ -147,44 +148,51 @@ auto_summary = true       # summarize a paper when it is imported
 downloads = "ask"         # may the agent fetch a paper from the web: always, ask, never
 ```
 
-`model` and `effort` are where a session starts. Each session can choose its
+`model` and `effort` are where a conversation starts. Each conversation can choose its
 own from the button beside the message box — `opus`, `sonnet`, `haiku`, or any
 model named by its ID, and an effort from `low` to `max` — and keeps that
 choice from its next message on. Summaries always run on the project's
 settings.
 
-## Sessions
+## Workspaces
 
 Several lines of work go on at once — a paper being read for one thing, a note
-being written for another — and each has its own conversation with the agent.
-A **session** is that conversation together with what was on screen for it:
-the note or summary that was open, the paper beside it and the page it was at,
-the papers attached to the next question, whether the library was up.
+being written for another. Each is a **workspace**: what was on screen for it
+— the note or summary that was open, the paper beside it and the page it was
+at, the papers attached to the next question, the tags its papers were
+narrowed by — and its own conversations with the agent.
 
-Sessions sit in a row in the top bar. Click one and you are back in that work,
-not only in its transcript; the others carry on meanwhile, and a dot on a tab
-says the agent is working there, or has answered since you looked. **+** starts
-a new one, with nothing open. Until something has been asked in it, a session
-goes by what is open in it.
+Litmark starts on the page that lists them, as cards: what each holds, how
+many conversations, when it was last worked in, and a dot where the agent is
+working or has answered since you looked. Open one and the window is that
+workspace; the bar keeps only its name and a **home** button back to the list.
+Until it is named or something is asked in it, a workspace goes by what is
+open in it. Double-click the name to rename it.
 
-- **Each has an address** (`/s/…`), so one can be opened in another browser
-  window and kept there — Ctrl- or middle-click its tab — and Back and Forward
-  go between the sessions you were in. A window is titled for its session.
-- **The view is kept on the server**, a moment after it settles, so a session
+- **Each has an address** (`/w/…`), so one can be opened in another browser
+  window and kept there — Ctrl- or middle-click its card — and Back and Forward
+  go between the workspaces you were in.
+- **The view is kept on the server**, a moment after it settles, so a workspace
   is the same from another machine, and after a restart.
-- **×** puts a session away. Nothing is deleted: it is still in the chat's own
-  list, and going to it there brings it back to the row. Deleting a
-  conversation is done from that list, as before.
+- **Open** in the bar lists every paper and note to open one from; **Cancel**
+  or Escape puts it away with nothing opened.
+- **Put away** takes a workspace off the page without deleting anything; it is
+  listed under *Put away*, and going to it brings it back. **Delete** forgets
+  the workspace and keeps its conversations, which can be brought into another.
 
-Sessions share one library: the same papers, notes and summarizing skill.
+Workspaces share one library: the same papers, notes and summarizing skill.
+A project used before there were workspaces has one made for each of its
+sessions the first time it is opened.
 
 ## Conversations
 
-The chat drawer holds as many conversations as you like, and they do not wait
+A workspace holds as many conversations as you like, and they do not wait
 on each other: ask a long question in one, start another, and both work. The
-header names the conversation on screen; its menu lists the rest — most recent
-first, with a dot on any that is working or has answered since you looked —
-and renames, exports, or deletes the current one. A conversation is named for
+chat's header names the conversation on screen; its menu lists the workspace's
+others — most recent first, with a dot on any that is working or has answered
+since you looked — and renames, exports, or deletes the current one.
+**Import…** brings a conversation over from another workspace: it is then
+this workspace's, and no longer the other's. A conversation is named for
 the first thing asked in it.
 
 Each conversation keeps its own thread with the agent, so coming back to one

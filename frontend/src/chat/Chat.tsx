@@ -27,7 +27,7 @@ import type { EventStream } from '../events'
 import { BarIcon, ContentsList, PaneHead, PaneTitle } from '../PaneHead'
 import type { AgentChoice } from './AgentMenu'
 import { Composer } from './Composer'
-import { ConversationMenu } from './ConversationMenu'
+import { ConversationMenu, type ElsewhereGroup } from './ConversationMenu'
 import { transcriptOf, type Names, type OpenTarget } from './describe'
 import { TurnView } from './TurnView'
 import { isFinished, type Turn } from './turns'
@@ -48,6 +48,9 @@ export interface ChatProps {
   onNew: () => void
   onRename: (id: string, title: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  /** The conversations of the other workspaces, and the way to bring one over. */
+  elsewhere?: ElsewhereGroup[]
+  onImport?: (id: string) => Promise<void>
   onOpen: (target: OpenTarget) => void
   onOpenSource: (referenceId: string) => void
   onUndo: (changeId: string) => void
@@ -214,6 +217,19 @@ export function Chat(props: ChatProps) {
             onPress={view.turns.length > 1 ? () => setListing(!listing) : undefined}
             contents="what was asked"
           />
+          {/* Which conversation of the workspace this is, and the others. */}
+          <ConversationMenu
+            compact
+            conversations={props.conversations}
+            currentId={props.currentId}
+            unread={props.unread}
+            onSelect={props.onSelect}
+            onNew={props.onNew}
+            onRename={props.onRename}
+            onDelete={props.onDelete}
+            elsewhere={props.elsewhere}
+            onImport={props.onImport}
+          />
         </PaneHead>
       )}
       {props.bare && listing && (
@@ -244,6 +260,8 @@ export function Chat(props: ChatProps) {
           onNew={props.onNew}
           onRename={props.onRename}
           onDelete={props.onDelete}
+          elsewhere={props.elsewhere}
+          onImport={props.onImport}
         />
         <button
           type="button"

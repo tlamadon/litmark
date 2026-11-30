@@ -1,9 +1,10 @@
 /**
- * Sessions: a conversation and what was on screen with it.
+ * Workspaces: what was on screen in one, and which conversations are its own.
  *
- * What is pinned: a saved view is read back trusting none of it, each session
- * has an address, and the row shows the sessions under way in an order that
- * does not shift when something happens in one.
+ * What is pinned: a saved view is read back trusting none of it, each
+ * workspace has an address — and an address from before there were any still
+ * names a conversation — and a workspace is come back to on the conversation
+ * that was on show in it.
  */
 
 import assert from 'node:assert/strict'
@@ -13,14 +14,16 @@ import {
   addressOf,
   besideClosed,
   closed,
+  conversationsOf,
+  conversationToShow,
   EMPTY_VIEW,
-  isUntouched,
+  HOME_ADDRESS,
   MAX_OPEN,
   opened,
-  openSessions,
   readView,
   sessionInAddress,
   targetKey,
+  workspaceInAddress,
 } from './bundle/sessionView.mjs'
 
 const chat = (id, fields = {}) => ({
@@ -47,11 +50,21 @@ test('a saved view is read back as it was kept', () => {
     library: true,
     texts: [{ kind: 'note', noteId: 'plan' }, { kind: 'summary', documentId: 'doc-002' }, { kind: 'skill' }],
     papers: ['doc-005', 'doc-002'],
+    // The tags the papers were narrowed by, and the conversation on show.
+    tags: ['field:labor', 'jmp:2026'],
+    conversation: 'conv-1a2b',
   }
   assert.deepEqual(readView(JSON.parse(JSON.stringify(view))), view)
   // A view kept before there was a list of what is open has none, and is read all the same.
   const { texts: _texts, papers: _papers, ...before } = view
   assert.deepEqual(readView(before), { ...view, texts: [], papers: [] })
+  // One kept before there were workspaces has no tags and names no conversation.
+  const { tags: _tags, conversation: _conversation, ...session } = view
+  assert.deepEqual(readView(session), { ...view, tags: [], conversation: null })
+  assert.deepEqual(readView({ tags: ['a', 3, null, 'b'], conversation: 7 }), {
+    ...EMPTY_VIEW,
+    tags: ['a', 'b'],
+  })
   assert.deepEqual(readView({ target: { kind: 'note', noteId: 'plan' } }).target, { kind: 'note', noteId: 'plan' })
   assert.deepEqual(readView({ target: { kind: 'skill' } }).target, { kind: 'skill' })
 })
@@ -72,51 +85,56 @@ test('what cannot be a view is read as nothing open, not trusted', () => {
   assert.equal(readView({ page: 3.7 }).page, 3)
 })
 
-test('each session has an address, and an address names at most one', () => {
-  assert.equal(addressOf('conv-1a2b'), '/s/conv-1a2b')
+test('each workspace has an address, and an address names at most one', () => {
+  assert.equal(addressOf('ws-1a2b'), '/w/ws-1a2b')
+  assert.equal(workspaceInAddress('/w/ws-1a2b'), 'ws-1a2b')
+  assert.equal(workspaceInAddress('/w/ws-1a2b/'), 'ws-1a2b')
+  assert.equal(HOME_ADDRESS, '/')
+  for (const other of ['/', '/w/', '/w/a/b', '/notes/ws-1', '/w/../x', '/login', '/s/conv-1a2b']) {
+    assert.equal(workspaceInAddress(other), null, other)
+  }
+  // An address kept from before there were workspaces names a conversation:
+  // it is read still, to lead to the workspace that conversation is in.
   assert.equal(sessionInAddress('/s/conv-1a2b'), 'conv-1a2b')
   assert.equal(sessionInAddress('/s/conv-1a2b/'), 'conv-1a2b')
-  for (const other of ['/', '/s/', '/s/a/b', '/notes/conv-1', '/s/../x', '/login']) {
+  for (const other of ['/', '/s/', '/s/a/b', '/w/ws-1a2b', '/s/../x']) {
     assert.equal(sessionInAddress(other), null, other)
   }
 })
 
-test('the row holds the sessions under way, in the order they were begun', () => {
+test('a workspace has the conversations had in it, and no others', () => {
   // As the server lists them: most recently used first.
   const listed = [
-    chat('c', { created_at: '2026-01-03T00:00:00Z', view: {} }),
-    chat('a', { created_at: '2026-01-01T00:00:00Z', view: {} }),
-    chat('b', { created_at: '2026-01-02T00:00:00Z', view: {}, closed: true }),
-    { ...chat('bg'), kind: 'system' },
+    chat('c', { workspace_id: 'ws-1' }),
+    chat('x', { workspace_id: 'ws-2' }),
+    chat('a', { workspace_id: 'ws-1' }),
+    chat('loose', { workspace_id: null }),
+    chat('older'), // from a server that says nothing of workspaces
+    { ...chat('bg', { workspace_id: 'ws-1' }), kind: 'system' },
   ]
-  const ids = (sessions) => sessions.map((session) => session.conversation_id)
-  // A tab does not move because something happened in it; one put away is
-  // not there; background work is not a session.
-  assert.deepEqual(ids(openSessions(listed, 'a')), ['a', 'c'])
-  // The one on screen is always among them, put away or not.
-  assert.deepEqual(ids(openSessions(listed, 'b')), ['a', 'b', 'c'])
+  const ids = (conversations) => conversations.map((conversation) => conversation.conversation_id)
+  // In the order given, and never the background one.
+  assert.deepEqual(ids(conversationsOf(listed, 'ws-1')), ['c', 'a'])
+  assert.deepEqual(ids(conversationsOf(listed, 'ws-2')), ['x'])
+  assert.deepEqual(ids(conversationsOf(listed, 'ws-3')), [])
+  // Those in no workspace: what can be brought into one.
+  assert.deepEqual(ids(conversationsOf(listed, null)), ['loose', 'older'])
 })
 
-test('conversations from before there were sessions do not bury the row', () => {
-  const old = Array.from({ length: 9 }, (_unused, n) =>
-    chat(`old-${n}`, { created_at: `2025-12-0${9 - n}T00:00:00Z` }),
-  )
-  const shown = openSessions(old, null).map((session) => session.conversation_id)
-  // Only the most recently used of them, until one is gone to or closed.
-  assert.deepEqual(shown, ['old-3', 'old-2', 'old-1', 'old-0'])
-  const visited = old.map((c) => (c.conversation_id === 'old-8' ? { ...c, view: {} } : c))
-  assert.ok(openSessions(visited, null).some((session) => session.conversation_id === 'old-8'))
-})
-
-test('a session nothing has been done in is as good as a new one', () => {
-  assert.equal(isUntouched(chat('x', { turn_count: 0 })), true)
-  assert.equal(isUntouched(chat('x', { turn_count: 0, view: { library: true } })), true)
-  assert.equal(isUntouched(chat('x', { turn_count: 2 })), false)
-  assert.equal(isUntouched(chat('x', { turn_count: 0, view: { documentId: 'doc-001' } })), false)
-  assert.equal(
-    isUntouched(chat('x', { turn_count: 0, view: { target: { kind: 'note', noteId: 'plan' } } })),
-    false,
-  )
+test('a workspace is come back to on the conversation that was on show in it', () => {
+  const listed = [
+    chat('c', { workspace_id: 'ws-1' }),
+    chat('x', { workspace_id: 'ws-2' }),
+    chat('a', { workspace_id: 'ws-1' }),
+  ]
+  assert.equal(conversationToShow(listed, 'ws-1', 'a'), 'a')
+  // One that is no longer its own — brought into another, or deleted — is
+  // not shown: the one used latest is.
+  assert.equal(conversationToShow(listed, 'ws-1', 'x'), 'c')
+  assert.equal(conversationToShow(listed, 'ws-1', 'gone'), 'c')
+  assert.equal(conversationToShow(listed, 'ws-1', null), 'c')
+  // A workspace with none yet has none to show.
+  assert.equal(conversationToShow(listed, 'ws-3', null), null)
 })
 
 test('what is open in a session is read back trusting none of it', () => {

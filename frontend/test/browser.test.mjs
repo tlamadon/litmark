@@ -32,9 +32,22 @@ describeOrSkip('the application in Firefox', () => {
     client = firefox.client
     await navigate(client, BASE_URL)
     // The page holds an SSE connection open, so wait on the UI, not on load.
-    await waitFor(client, `!!document.querySelector('.sidebar')`, {
+    await waitFor(client, `!!document.querySelector('.home, .body')`, {
       timeoutMs: 30000,
-      label: 'the sidebar to render',
+      label: 'the application to render',
+    })
+    // A project that has been worked in starts on the page of workspaces:
+    // into one of them, where everything below happens.
+    if (await script(client, `return !!document.querySelector('.home')`)) {
+      await script(
+        client,
+        `(document.querySelector('.home .ws-card a.ws-card-open') ??
+          document.querySelector('.home [data-action="new-workspace"]')).click()`,
+      )
+    }
+    await waitFor(client, `!!document.querySelector('.body > .sidebar')`, {
+      timeoutMs: 30000,
+      label: 'the workspace, with the panel at its side',
     })
   })
 
@@ -54,17 +67,22 @@ describeOrSkip('the application in Firefox', () => {
   }
 
   test('renders the project shell', async () => {
-    const project = await script(client, `return document.querySelector('.topbar h1')?.textContent`)
-    assert.ok(project, 'the project name is missing')
-
-    // The session on screen is a tab, and has an address of its own.
-    const session = await script(
+    // The workspace on screen is named in the bar, beside the way home to the
+    // project, and has an address of its own. Neither a row of them nor the
+    // project's name takes room there.
+    const bar = await script(
       client,
-      `const tab = document.querySelector('.topbar .sessions .session.on')
-       return tab && { id: tab.dataset.session, path: window.location.pathname }`,
+      `return {
+         home: document.querySelector('.topbar [data-action="home"]')?.getAttribute('title') ?? null,
+         name: document.querySelector('.topbar .ws-name')?.textContent ?? null,
+         path: window.location.pathname,
+         others: document.querySelectorAll('.topbar h1, .topbar .sessions').length,
+       }`,
     )
-    assert.ok(session, 'no session is shown as the one on screen')
-    assert.equal(session.path, `/s/${session.id}`)
+    assert.ok(bar.home, 'there is no way home to the project')
+    assert.ok(bar.name, 'the workspace on screen is not named')
+    assert.match(bar.path, /^\/w\/ws-[0-9a-f]+$/)
+    assert.equal(bar.others, 0)
 
     await showLibrary()
     const cards = await script(
@@ -670,10 +688,10 @@ describeOrSkip('the application in Firefox', () => {
   test('closing the sidebar gives its room to the note', async () => {
     const width = `return Math.round(document.querySelector('.main').getBoundingClientRect().width)`
     const before = await script(client, width)
-    await click(client, '.topbar .ghost')
+    await click(client, '.body > .sidebar [data-action="hide-sidebar"]')
     await waitFor(client, `!document.querySelector('.sidebar')`, { label: 'the sidebar to close' })
     const after = await script(client, width)
-    await click(client, '.topbar .ghost')
+    await click(client, '[data-action="show-sidebar"]')
     await waitFor(client, `!!document.querySelector('.sidebar')`, { label: 'the sidebar to reopen' })
     assert.ok(
       after > before,
@@ -727,9 +745,9 @@ describeOrSkip('the application in Firefox', () => {
     )
   })
 
-  test('a session comes back with what was on screen in it', async () => {
-    // Whatever is open now belongs to the session on screen. Note it, start
-    // another, and come back.
+  test('a workspace comes back with what was on screen in it', async () => {
+    // Whatever is open now belongs to the workspace on screen. Note it, start
+    // another from the page that lists them, and come back.
     const seen = `(() => ({
       path: window.location.pathname,
       title: document.querySelector('.editor-title')?.textContent ?? null,
@@ -739,26 +757,39 @@ describeOrSkip('the application in Firefox', () => {
     const first = await script(client, `return ${seen}`)
     assert.ok(first.title || first.paper, `nothing is open to come back to: ${JSON.stringify(first)}`)
 
-    await click(client, '[data-action="new-session"]')
+    const home = async () => {
+      await click(client, '.topbar [data-action="home"]')
+      await waitFor(client, `!!document.querySelector('.home') && window.location.pathname === '/'`, {
+        label: 'the page of workspaces',
+      })
+    }
+    await home()
+    await click(client, '.home [data-action="new-workspace"]')
     const second = await waitFor(
       client,
-      `(() => { const now = ${seen}; return now.path !== ${JSON.stringify(first.path)} ? now : null })()`,
-      { label: 'a new session, at an address of its own' },
+      `(() => { const now = ${seen}; return /^\\/w\\//.test(now.path) && now.path !== ${JSON.stringify(first.path)} ? now : null })()`,
+      { label: 'a new workspace, at an address of its own' },
     )
-    // Its own conversation, and nothing open: the library.
+    // Its own conversation, and nothing open: where something is opened from
+    // — which is put away again with nothing opened.
     assert.deepEqual([second.title, second.paper, second.library], [null, null, true])
+    await click(client, '.library [data-action="cancel-open"]')
+    await waitFor(client, `!document.querySelector('.library') && !!document.querySelector('.empty-main')`, {
+      label: 'the view to open from to be put away',
+    })
+
+    // Back by its card: the note, and the paper beside it, as they were.
+    await home()
     assert.equal(
-      await script(client, `return document.querySelectorAll('.topbar .sessions .session').length >= 2`),
+      await script(client, `return document.querySelectorAll('.home .ws-card').length >= 2`),
       true,
     )
-
-    // Back by its tab: the note, and the paper beside it, as they were.
-    await click(client, `.session a[href="${first.path}"]`)
+    await click(client, `.home .ws-card a[href="${first.path}"]`)
     const back = await waitFor(
       client,
       // The note is read from the server again, so it is a moment behind the paper.
       `(() => { const now = ${seen}; return JSON.stringify(now) === ${JSON.stringify(JSON.stringify(first))} ? now : null })()`,
-      { label: `the first session to come back as it was: ${JSON.stringify(first)}` },
+      { label: `the first workspace to come back as it was: ${JSON.stringify(first)}` },
     )
     assert.deepEqual(back, first)
 
@@ -769,7 +800,7 @@ describeOrSkip('the application in Firefox', () => {
     const reloaded = await waitFor(
       client,
       `(() => { const now = ${seen}; return JSON.stringify(now) === ${JSON.stringify(JSON.stringify(first))} ? now : null })()`,
-      { timeoutMs: 30000, label: `the session to be restored after a reload: ${JSON.stringify(first)}` },
+      { timeoutMs: 30000, label: `the workspace to be restored after a reload: ${JSON.stringify(first)}` },
     )
     assert.deepEqual(reloaded, first)
   })
@@ -1239,7 +1270,12 @@ describeOrSkip('the application on a phone, in Firefox', () => {
       client,
       `document.documentElement.innerHTML = '<body style="margin:0"><iframe src="/" style="width:${WIDTH}px;height:${HEIGHT}px;border:0;display:block"></iframe></body>'`,
     )
-    await waitInFrame(`!!D.querySelector('.shell')`, 'the shell to render in the frame', 30000)
+    await waitInFrame(`!!D.querySelector('.home, .body')`, 'the application to render in the frame', 30000)
+    // Into a workspace, from the page that lists them.
+    if (await inFrame(`return !!one('.home')`)) {
+      await press(`.home .ws-card a.ws-card-open`).catch(() => press('.home [data-action="new-workspace"]'))
+    }
+    await waitInFrame(`!!one('.shell.phone .phone-bar')`, 'the workspace to open in the frame', 30000)
   })
 
   after(async () => {
@@ -1280,14 +1316,14 @@ describeOrSkip('the application on a phone, in Firefox', () => {
        return {
          window: [W.innerWidth, W.innerHeight],
          page: [D.documentElement.scrollWidth, D.documentElement.scrollHeight],
-         text: box('.body > .main'), tabs: box('.phone-tabs'), top: box('.topbar'), session: box('.topbar .conv-button'),
+         text: box('.body > .main'), tabs: box('.phone-tabs'), top: box('.topbar'), name: box('.topbar .ws-name'),
          title: one('.main .pane-title-text').textContent, info: box('.main [data-action="about"]'),
          mark: box('.phone-tabs-mark'), on: box('.phone-tab[aria-current="page"]'),
          topbarFits: one('.topbar').scrollWidth <= one('.topbar').clientWidth,
          inTopBar: all('.topbar h1, .topbar [data-action="library"], .topbar [data-action="about"], .topbar .sessions').length,
          besideTabs: one('.phone-bar').children.length - 1,
          rails: all('.rail, .sidebar').length,
-         targets: all('.phone-tab, .topbar .conv-button, .main [data-action="about"]').map((node) => { const b = node.getBoundingClientRect(); return Math.min(b.width, b.height) }),
+         targets: all('.phone-tab, .topbar [data-action="home"], .main [data-action="about"]').map((node) => { const b = node.getBoundingClientRect(); return Math.min(b.width, b.height) }),
        }`,
     )
     assert.deepEqual(layout.page, layout.window, 'the page itself scrolls')
@@ -1300,10 +1336,11 @@ describeOrSkip('the application on a phone, in Firefox', () => {
     assert.ok(layout.targets.every((size) => size >= 44), `a target is under 44px: ${layout.targets}`)
     // The mark is under the tab that is on.
     assert.ok(Math.abs(layout.mark[0] - layout.on[0]) <= 1 && Math.abs(layout.mark[1] - layout.on[1]) <= 1, `the mark is not on the tab: ${layout.mark} | ${layout.on}`)
-    // The top bar is the session's alone, a capsule as the bar below is, and fits.
+    // The top bar is one slim line — the way home and the workspace's name — and fits.
     assert.ok(layout.topbarFits, 'the top bar does not fit')
-    assert.equal(layout.inTopBar, 0, 'the project, the library, the way to the panel or the row of sessions is in the top bar')
-    assert.ok(layout.session[0] >= 8 && layout.session[1] <= WIDTH - 8, `the session's capsule is not inset: ${layout.session}`)
+    assert.equal(layout.inTopBar, 0, 'the project, the library, the way to the panel or a row of workspaces is in the top bar')
+    assert.ok(layout.name[0] >= 44 && layout.name[1] <= WIDTH - 8, `the workspace's name is not in the bar: ${layout.name}`)
+    assert.ok(layout.top[3] - layout.top[2] <= 52, `the top bar takes ${layout.top[3] - layout.top[2]}px of the work's room`)
     // What is open is named in the pane's own line, with the way to the panel about it at the far end.
     assert.ok(layout.title.length > 0, 'the text is not named in its pane')
     assert.ok(layout.info[1] <= WIDTH && layout.info[1] >= WIDTH - 16 && layout.info[2] >= layout.top[3] - 1, `the way to the panel is not at the end of the text's line: ${layout.info}`)

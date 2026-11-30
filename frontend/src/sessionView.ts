@@ -1,6 +1,12 @@
 /**
- * What a session is, apart from how it is drawn: its saved view, its address,
- * and which sessions are in the row. See `Sessions.tsx`.
+ * What a workspace is, apart from how it is drawn: its saved view, its
+ * address, and which conversations are its own.
+ *
+ * A workspace is one line of work in the project — opened from the page that
+ * lists them, as a project is in a writing tool. It keeps what was on screen
+ * in it, and has its own conversations with the agent. Before there were
+ * workspaces a conversation carried the view itself and was called a session:
+ * the names here are from then.
  */
 
 import type { ConversationSummary } from './api'
@@ -20,7 +26,10 @@ export interface SessionView {
   page: number | null
   /** Papers attached to what is asked next. */
   attached: string[]
-  /** Whether the library was laid over it. */
+  /**
+   * Whether the view to open something from was up. Kept from when it was
+   * come back to; it is no longer, being somewhere to pick from, not to be.
+   */
   library: boolean
   /**
    * The texts and the papers opened in the session and not closed since, in
@@ -29,6 +38,10 @@ export interface SessionView {
    */
   texts: readonly SessionTarget[]
   papers: readonly string[]
+  /** The tags the papers were narrowed by, where one is opened from. */
+  tags: readonly string[]
+  /** The conversation on show, of the workspace's own. */
+  conversation: string | null
 }
 
 export const EMPTY_VIEW: SessionView = {
@@ -39,6 +52,8 @@ export const EMPTY_VIEW: SessionView = {
   library: false,
   texts: [],
   papers: [],
+  tags: [],
+  conversation: null,
 }
 
 /** No more than this many of a kind are kept open; the one opened longest ago gives way. */
@@ -115,51 +130,59 @@ export function readView(saved: unknown): SessionView {
     library: raw.library === true,
     texts: texts.slice(-MAX_OPEN),
     papers: papers.slice(-MAX_OPEN),
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.filter((tag): tag is string => typeof tag === 'string')
+      : [],
+    conversation: typeof raw.conversation === 'string' ? raw.conversation : null,
   }
 }
 
-/** Nothing open, nothing attached: a session nobody has done anything in. */
-export function isUntouched(conversation: ConversationSummary): boolean {
-  if (conversation.turn_count > 0) return false
-  const view = readView(conversation.view)
-  return view.target.kind === 'empty' && view.documentId === null && view.attached.length === 0
-}
-
+const WORKSPACE_PATH = /^\/w\/([A-Za-z0-9-]+)\/?$/
 const SESSION_PATH = /^\/s\/([A-Za-z0-9-]+)\/?$/
 
-/** The session an address names, if it names one. */
+/** The workspace an address names, if it names one. */
+export function workspaceInAddress(pathname: string): string | null {
+  return WORKSPACE_PATH.exec(pathname)?.[1] ?? null
+}
+
+/**
+ * The conversation an address from before there were workspaces names: a
+ * session had an address of its own, and one kept — a bookmark, an icon on a
+ * home screen — still leads to the workspace that conversation is in.
+ */
 export function sessionInAddress(pathname: string): string | null {
   return SESSION_PATH.exec(pathname)?.[1] ?? null
 }
 
-export const addressOf = (conversationId: string): string => `/s/${conversationId}`
+export const addressOf = (workspaceId: string): string => `/w/${workspaceId}`
 
-/** How many conversations from before there were sessions are shown at first. */
-const SHOWN_UNSEEN = 4
+/** The page that lists the workspaces. */
+export const HOME_ADDRESS = '/'
+
+/** The conversations had in a workspace, in the order they are given: the latest used first. */
+export function conversationsOf(
+  conversations: readonly ConversationSummary[],
+  workspaceId: string | null,
+): ConversationSummary[] {
+  return conversations.filter(
+    (conversation) => conversation.kind === 'chat' && (conversation.workspace_id ?? null) === workspaceId,
+  )
+}
 
 /**
- * The sessions in the row: those not put away, in the order they were begun,
- * so a tab does not move when something happens in it.
- *
- * A conversation from before there were sessions has no view and was never
- * closed; showing every one would bury the row, so only the most recently
- * used of those are shown. The one on screen is always among them.
+ * The conversation to show on coming to a workspace: the one that was on
+ * show when it was left, if it is still its own; failing that the one used
+ * latest. None, where it has none yet.
  */
-export function openSessions(
-  conversations: ConversationSummary[],
-  currentId: string | null,
-): ConversationSummary[] {
-  const chats = conversations.filter((conversation) => conversation.kind === 'chat')
-  // The list arrives most recently used first.
-  const recent = new Set(chats.slice(0, SHOWN_UNSEEN).map((c) => c.conversation_id))
-  return chats
-    .filter(
-      (c) =>
-        c.conversation_id === currentId ||
-        (!c.closed && (c.view != null || recent.has(c.conversation_id))),
-    )
-    .sort(
-      (a, b) =>
-        a.created_at.localeCompare(b.created_at) || a.conversation_id.localeCompare(b.conversation_id),
-    )
+export function conversationToShow(
+  conversations: readonly ConversationSummary[],
+  workspaceId: string,
+  remembered: string | null,
+): string | null {
+  const own = conversationsOf(conversations, workspaceId)
+  return (
+    own.find((conversation) => conversation.conversation_id === remembered)?.conversation_id ??
+    own[0]?.conversation_id ??
+    null
+  )
 }

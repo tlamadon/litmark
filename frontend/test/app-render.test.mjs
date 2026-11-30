@@ -74,8 +74,20 @@ const CONVERSATION = {
   resumable: true,
   model: 'haiku',
   effort: 'low',
+  workspace_id: 'ws-1',
 }
 STATE.conversations = [CONVERSATION]
+// The workspace it is had in: one line of work, not named yet.
+const WORKSPACE = {
+  workspace_id: 'ws-1',
+  title: '',
+  untitled: true,
+  view: null,
+  closed: false,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+STATE.workspaces = [WORKSPACE]
 
 // One finished turn, as the server keeps it: the request and its durable
 // events. The chat is drawn from these, so a reload shows what the turn did.
@@ -128,11 +140,12 @@ const ROUTES = new Map([
     running: false,
   }],
   ['/api/conversations', { conversations: [CONVERSATION] }],
+  ['/api/workspaces', { workspaces: [WORKSPACE] }],
   ['/api/conversations/conv-1', { ...CONVERSATION, backend_session_id: 'abc', messages: [], runs: [], turns: [TURN], latest_seq: 10 }],
   ['/api/changes', { changes: [{ change_id: 'chg-1', target_kind: 'note', target_id: 'welcome', origin: 'agent', summary: 'Patched note', base_revision: null, new_revision: 'rev-2', undoable: true, undone_at: null, created_at: '2026-01-01T00:00:05Z' }] }],
 ])
 
-function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, height = 0, touch = false } = {}) {
+function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, height = 0, touch = false, at = '/w/ws-1' } = {}) {
   const html = readFileSync(join(here, '..', '..', 'src', 'litmark', 'static', 'index.html'), 'utf8')
     .replace('<meta name="litmark-token" content="">', '<meta name="litmark-token" content="test-token">')
     // The bundle is injected manually below, so strip the script tags.
@@ -140,7 +153,8 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
     .replace(/<link[^>]*>/g, '')
 
   const dom = new JSDOM(html, {
-    url: 'http://127.0.0.1:8765/',
+    // In the workspace, unless a test asks for the page that lists them.
+    url: `http://127.0.0.1:8765${at}`,
     pretendToBeVisual: true,
     runScripts: 'outside-only',
   })
@@ -160,7 +174,69 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
       return { ok: false, status: 401, text: async () => JSON.stringify({ error: { code: 'unauthorized', message: 'Missing or invalid session credential.' } }) }
     }
     window.requests.push(`${init.method ?? 'GET'} ${path}`)
-    // A session's view is kept with its conversation; a new session is a new conversation.
+    // What was on screen in a workspace is kept with it.
+    const workspaces = () => routes.get('/api/workspaces')?.workspaces ?? []
+    const keepWorkspaces = (next) => routes.set('/api/workspaces', { workspaces: next })
+    const workspaceView = /^\/api\/workspaces\/([^/]+)\/view$/.exec(path)
+    if (init.method === 'PUT' && workspaceView) {
+      const { view } = JSON.parse(init.body)
+      window.views.push({ workspace: workspaceView[1], view })
+      keepWorkspaces(workspaces().map((w) => (w.workspace_id === workspaceView[1] ? { ...w, view } : w)))
+      return { ok: true, status: 204, text: async () => '' }
+    }
+    // A new workspace begins with a conversation of its own.
+    if (init.method === 'POST' && path === '/api/workspaces') {
+      const workspace = {
+        ...WORKSPACE,
+        workspace_id: `ws-${workspaces().length + 1}`,
+        title: JSON.parse(init.body).title ?? '',
+        view: null,
+      }
+      workspace.untitled = !workspace.title
+      const conversation = {
+        ...CONVERSATION,
+        conversation_id: `conv-${routes.get('/api/conversations').conversations.length + 1}`,
+        title: 'New conversation',
+        untitled: true,
+        turn_count: 0,
+        last_run_status: null,
+        workspace_id: workspace.workspace_id,
+      }
+      keepWorkspaces([workspace, ...workspaces()])
+      routes.set('/api/conversations', {
+        conversations: [conversation, ...routes.get('/api/conversations').conversations],
+      })
+      routes.set(`/api/conversations/${conversation.conversation_id}`, { ...conversation, messages: [], runs: [], turns: [], latest_seq: 10 })
+      return { ok: true, status: 201, text: async () => JSON.stringify({ workspace, conversation }) }
+    }
+    const workspaceNamed = /^\/api\/workspaces\/([^/]+)$/.exec(path)
+    if (init.method === 'PATCH' && workspaceNamed) {
+      const change = JSON.parse(init.body)
+      keepWorkspaces(
+        workspaces().map((w) =>
+          w.workspace_id !== workspaceNamed[1]
+            ? w
+            : {
+                ...w,
+                ...(change.title ? { title: change.title, untitled: false } : {}),
+                ...(typeof change.closed === 'boolean' ? { closed: change.closed } : {}),
+              },
+        ),
+      )
+      return { ok: true, status: 200, text: async () => JSON.stringify(workspaces().find((w) => w.workspace_id === workspaceNamed[1])) }
+    }
+    if (init.method === 'DELETE' && workspaceNamed) {
+      keepWorkspaces(workspaces().filter((w) => w.workspace_id !== workspaceNamed[1]))
+      // Its conversations are kept, in no workspace.
+      const list = routes.get('/api/conversations')
+      routes.set('/api/conversations', {
+        conversations: list.conversations.map((c) =>
+          c.workspace_id === workspaceNamed[1] ? { ...c, workspace_id: null } : c,
+        ),
+      })
+      return { ok: true, status: 200, text: async () => JSON.stringify({ workspace_id: workspaceNamed[1], deleted: true, conversations: [] }) }
+    }
+    // The view a session had before there were workspaces: still taken, by an older page.
     const viewOf = /^\/api\/conversations\/([^/]+)\/view$/.exec(path)
     if (init.method === 'PUT' && viewOf) {
       const list = routes.get('/api/conversations')
@@ -185,6 +261,8 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
         untitled: true,
         turn_count: 0,
         last_run_status: null,
+        // Begun in the workspace it was asked for in.
+        workspace_id: JSON.parse(init.body ?? '{}').workspace_id ?? null,
       }
       routes.set('/api/conversations', {
         conversations: [created, ...routes.get('/api/conversations').conversations],
@@ -192,8 +270,18 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
       routes.set(`/api/conversations/${created.conversation_id}`, { ...created, messages: [], runs: [], turns: [], latest_seq: 10 })
       return { ok: true, status: 201, text: async () => JSON.stringify(routes.get(`/api/conversations/${created.conversation_id}`)) }
     }
-    // A session renamed: its conversation goes by the name given.
+    // A conversation renamed, or brought over from another workspace.
     const named = /^\/api\/conversations\/([^/]+)$/.exec(path)
+    if (init.method === 'PATCH' && named && typeof JSON.parse(init.body).workspace_id === 'string') {
+      const list = routes.get('/api/conversations')
+      const workspace_id = JSON.parse(init.body).workspace_id || null
+      routes.set('/api/conversations', {
+        conversations: list.conversations.map((c) =>
+          c.conversation_id === named[1] ? { ...c, workspace_id } : c,
+        ),
+      })
+      return { ok: true, status: 200, text: async () => JSON.stringify({ conversation_id: named[1], workspace_id }) }
+    }
     // A session put away, or brought back: its conversation is marked so.
     if (init.method === 'PATCH' && named && typeof JSON.parse(init.body).closed === 'boolean') {
       const list = routes.get('/api/conversations')
@@ -237,6 +325,7 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
   }
   window.streams = []
   window.requests = []
+  window.views = []
   window.choices = []
   window.sources = []
   class FakeEventSource {
@@ -304,7 +393,12 @@ test('the built application bundle runs and renders without throwing', async (t)
   assert.ok(root.innerHTML.length > 0, 'the application rendered nothing into #app')
   const text = root.textContent ?? ''
   assert.ok(!text.includes('Opening the project…'), `stuck on the loading state: ${text.slice(0, 200)}`)
-  assert.ok(text.includes('Demo'), `project name not rendered: ${text.slice(0, 300)}`)
+  // In a workspace the project asks nothing of the bar but the way back to it.
+  assert.ok(
+    (root.querySelector('.topbar [data-action="home"]')?.getAttribute('title') ?? '').includes('Demo'),
+    `no way home to the project: ${text.slice(0, 300)}`,
+  )
+  assert.equal(root.querySelector('.topbar .ws-name')?.textContent, 'What does the paper assume?')
 
   // The earlier turn is drawn from its events: the request, each step in the
   // reader's terms, the prose, and the edit with a way to undo it.
@@ -490,7 +584,7 @@ test('a page left open across a server restart picks up the new credential', asy
   const text = root.textContent ?? ''
   assert.ok(window.refusals > 0, 'the stale credential was never refused: the test proves nothing')
   assert.deepEqual(errors, [], `requests failed for good: ${errors.map((e) => e?.message ?? e).join(' | ')}`)
-  assert.ok(text.includes('Demo'), `the project never loaded: ${text.slice(0, 200)}`)
+  assert.ok(root.querySelector('.topbar .ws-name'), `the project never loaded: ${text.slice(0, 200)}`)
   assert.ok(root.querySelector('.turn'), 'the conversation never loaded')
   // The event stream is opened with the credential the server accepts now.
   assert.ok(window.streams.length > 0, 'no event stream was opened')
@@ -754,24 +848,22 @@ test('the library, what is open, and the panel about it', async (t) => {
   await settle(100)
   assert.ok(root.querySelector('.cm-content') && root.querySelector('aside.source .pdf-bar'))
 
-  // ---- sessions: the conversation under way is a tab, with an address of its
-  // own, and what is on screen is kept with it.
-  const tabs = () =>
-    [...root.querySelectorAll('.topbar .sessions .session')].map((tab) => [
-      tab.dataset.session,
-      tab.classList.contains('on'),
-      tab.querySelector('.session-title').textContent,
-    ])
-  assert.deepEqual(tabs(), [['conv-1', true, 'What does the paper assume?']])
-  assert.equal(window.location.pathname, '/s/conv-1')
-  assert.equal(root.querySelector('.session a').getAttribute('href'), '/s/conv-1')
+  // ---- workspaces: the work under way is a workspace, with an address of its
+  // own, and what is on screen is kept with it. It asks nothing of the bar but
+  // its name and the way home.
+  const workspaceName = () => root.querySelector('.topbar .ws-name')?.textContent
+  assert.equal(window.location.pathname, '/w/ws-1')
+  assert.equal(workspaceName(), 'What does the paper assume?')
+  assert.equal(root.querySelector('.topbar .sessions'), null, 'a row of them is in the bar')
+  assert.equal(root.querySelector('.topbar h1'), null, 'the project has a place in the bar')
   await settle(900) // The view is told a moment after it settles.
-  const kept = routes.get('/api/conversations').conversations.find((c) => c.conversation_id === 'conv-1').view
+  const keptIn = (id) => routes.get('/api/workspaces').workspaces.find((w) => w.workspace_id === id).view
   // (No page: nothing lays a paper out here, so none is ever in view. A paper
   // opened from a link in the text is shown, not attached to what is asked.)
-  // With it, what was opened in the session and not closed: the skill and the
-  // note, in the order they were opened, and the paper.
-  assert.deepEqual(kept, {
+  // With it, what was opened in the workspace and not closed: the skill and
+  // the note, in the order they were opened, and the paper; the tags its
+  // papers were narrowed by; and the conversation on show.
+  assert.deepEqual(keptIn('ws-1'), {
     target: { kind: 'note', noteId: 'welcome' },
     documentId: 'doc-002',
     page: null,
@@ -779,68 +871,172 @@ test('the library, what is open, and the panel about it', async (t) => {
     library: false,
     texts: [{ kind: 'skill' }, { kind: 'note', noteId: 'welcome' }],
     papers: ['doc-002'],
+    tags: [],
+    conversation: 'conv-1',
   })
+  assert.ok(
+    !window.requests.some((request) => /^PUT \/api\/conversations\/[^/]+\/view$/.test(request)),
+    'the view was told of a conversation',
+  )
 
-  // A new session starts with nothing open: its own conversation, the library.
-  click(root.querySelector('[data-action="new-session"]'))
+  // The way home leads to the page that lists them: one card, saying what it holds.
+  const cardsAtHome = () =>
+    [...root.querySelectorAll('.home .ws-card')].map((card) => [
+      card.dataset.workspace,
+      card.querySelector('.ws-card-name').textContent,
+    ])
+  const goHome = async () => {
+    click(root.querySelector('.topbar [data-action="home"]'))
+    await settle(150)
+    assert.equal(window.location.pathname, '/')
+  }
+  const openCard = async (id) => {
+    click(root.querySelector(`.home .ws-card[data-workspace="${id}"] a.ws-card-open`))
+    await settle(300)
+    assert.equal(window.location.pathname, `/w/${id}`)
+  }
+  await goHome()
+  assert.equal(root.querySelector('.body'), null, 'a workspace is on screen at the page that lists them')
+  // Its head says what this is — the mark and the name — with the way to
+  // where it is kept beside them, under the mark of the place, and not under
+  // the name. The page says which project these are of.
+  const brand = root.querySelector('.topbar h1.brand')
+  assert.equal(brand?.textContent, 'Litmark')
+  assert.ok(brand.querySelector('svg'), 'the mark is not beside the name')
+  assert.equal(brand.querySelector('a'), null, 'the name is the link')
+  const github = root.querySelector('.topbar a[data-action="github"]')
+  assert.equal(github?.getAttribute('href'), 'https://github.com/tlamadon/litmark')
+  assert.equal(github.getAttribute('target'), '_blank')
+  assert.equal(github.getAttribute('aria-label'), 'Litmark on GitHub')
+  assert.ok(github.querySelector('svg'))
+  assert.equal(root.querySelector('.home .home-project')?.textContent, 'Demo')
+  assert.deepEqual(cardsAtHome(), [['ws-1', 'What does the paper assume?']])
+  const card = root.querySelector('.home .ws-card')
+  assert.equal(card.querySelector('a.ws-card-open').getAttribute('href'), '/w/ws-1')
+  assert.ok(card.textContent.includes('Welcome') && card.textContent.includes('Olley & Pakes (1992)'), card.textContent)
+  assert.ok(card.textContent.includes('1 conversation'), card.textContent)
+
+  // A new workspace starts with nothing open: its own conversation, and the
+  // view something is opened from — which is put away with nothing opened.
+  click(root.querySelector('.home [data-action="new-workspace"]'))
   await settle(300)
-  assert.equal(window.location.pathname, '/s/conv-2')
+  assert.equal(window.location.pathname, '/w/ws-2')
   assert.ok(root.querySelector('.library') && !root.querySelector('.cm-content'))
   assert.equal(root.querySelector('aside.source'), null)
-  assert.deepEqual(tabs(), [
-    ['conv-1', false, 'What does the paper assume?'],
-    ['conv-2', true, 'New session'],
-  ])
+  assert.equal(workspaceName(), 'New workspace')
+  click(root.querySelector('.library [data-action="cancel-open"]'))
+  await settle(50)
+  assert.equal(root.querySelector('.library'), null, 'there is no way out of where something is opened from')
+  assert.ok(root.querySelector('.body > .main.empty-main') && root.querySelector('.body > .chat-drawer'))
+  click(root.querySelector('.empty-main [data-action="open-from-library"]'))
+  await settle(50)
+  assert.ok(root.querySelector('.library'))
   // Until something is asked in it, it goes by what is open in it.
   click(root.querySelector('.card.paper[data-document="doc-003"] .card-open'))
   await settle(300)
-  assert.equal(tabs()[1][2], 'Levinsohn & Petrin (2003)')
+  assert.equal(workspaceName(), 'Levinsohn & Petrin (2003)')
+  // Where a paper is opened from, its papers are narrowed by a tag: its own to keep.
+  click(root.querySelector('[data-action="library"]'))
+  await settle(50)
+  click([...root.querySelectorAll('.body > .sidebar .tag-filter .tag')].find((tag) => tag.textContent.startsWith('labor')))
+  await settle(50)
+  click(root.querySelector('.library [data-action="cancel-open"]'))
+  await settle(50)
 
-  // A tab is renamed where it is: double-click, type, Enter. Escape gives up.
-  const renameTab = (id) => {
-    const link = root.querySelector(`.session[data-session="${id}"] a`)
-    link.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-  }
+  // It is renamed where its name is: double-click, type, Enter. Escape gives up.
+  const renameHere = () =>
+    root
+      .querySelector('.topbar .ws-name')
+      .dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true, cancelable: true }))
   const press = (node, key) =>
     node.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  renameTab('conv-2')
+  renameHere()
   await settle(20)
-  let nameField = root.querySelector('.session[data-session="conv-2"] input.session-name')
+  let nameField = root.querySelector('.topbar .ws-name input.session-name')
   assert.equal(nameField?.value, 'Levinsohn & Petrin (2003)')
   type(nameField, 'Given up on')
   press(nameField, 'Escape')
   await settle(50)
-  assert.equal(tabs()[1][2], 'Levinsohn & Petrin (2003)')
+  assert.equal(workspaceName(), 'Levinsohn & Petrin (2003)')
   assert.ok(!window.requests.some((request) => request.startsWith('PATCH')), 'renamed unasked')
-  renameTab('conv-2')
+  renameHere()
   await settle(20)
-  nameField = root.querySelector('.session[data-session="conv-2"] input.session-name')
+  nameField = root.querySelector('.topbar .ws-name input.session-name')
   type(nameField, '  Proxy variables  ')
   press(nameField, 'Enter')
   await settle(200)
   assert.equal(root.querySelector('input.session-name'), null)
-  assert.equal(tabs()[1][2], 'Proxy variables')
+  assert.equal(workspaceName(), 'Proxy variables')
   assert.equal(
-    window.requests.filter((request) => request === 'PATCH /api/conversations/conv-2').length,
+    window.requests.filter((request) => request === 'PATCH /api/workspaces/ws-2').length,
     1,
     'the name is kept once',
   )
 
-  // Going back to the first is going back to the work: the note, and the paper beside it.
-  click(root.querySelector('.session[data-session="conv-1"] a'))
-  await settle(300)
-  assert.equal(window.location.pathname, '/s/conv-1')
+  // Its conversations are its own: the chat lists none of the other
+  // workspace's. That one is there to be brought over, under where it is.
+  const inMenu = () =>
+    [...root.querySelectorAll('.chat-head .conv-menu .conv-list .menu-item')].map(
+      (item) => item.dataset.conversation,
+    )
+  assert.equal(root.querySelector('.chat-head .conv-label')?.textContent, 'New conversation')
+  click(root.querySelector('.chat-head .conv-button'))
+  await settle(20)
+  assert.deepEqual(inMenu(), [], 'the conversation of another workspace is listed in this one')
+  click(root.querySelector('.chat-head .conv-menu [data-action="import-conversation"]'))
+  await settle(20)
+  assert.deepEqual(
+    [...root.querySelectorAll('.chat-head .conv-menu .menu-section')].map((node) => node.textContent),
+    ['What does the paper assume?'],
+  )
+  assert.deepEqual(inMenu(), ['conv-1'])
+  click(root.querySelector('.chat-head .conv-menu [data-action="import-back"]'))
+  await settle(20)
+  assert.ok(root.querySelector('.chat-head .conv-menu [data-action="new-conversation"]'))
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await settle(20)
+  assert.equal(root.querySelector('.chat-head .conv-menu'), null)
+  assert.ok(!window.requests.some((request) => request === 'PATCH /api/conversations/conv-1'), 'brought over unasked')
+
+  // Going back to the first is going back to the work: the note, and the
+  // paper beside it — and where a paper is opened from, no tag narrowing them.
+  await settle(900)
+  await goHome()
+  assert.deepEqual(cardsAtHome(), [
+    ['ws-2', 'Proxy variables'],
+    ['ws-1', 'What does the paper assume?'],
+  ])
+  await openCard('ws-1')
   assert.equal(root.querySelector('.editor-bar .editor-title')?.textContent, 'Welcome')
   assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Olley & Pakes (1992)')
-  // And the other kept its own.
-  click(root.querySelector('.session[data-session="conv-2"] a'))
-  await settle(300)
+  assert.equal(root.querySelector('.library'), null, 'a workspace is come back to at what something is opened from')
+  assert.equal(root.querySelector('.chat-head .conv-label')?.textContent, 'What does the paper assume?')
+  const tagsOn = () =>
+    [...root.querySelectorAll('.body > .sidebar .tag-filter .tag')]
+      .filter((tag) => tag.classList.contains('on') || tag.getAttribute('aria-pressed') === 'true')
+      .map((tag) => tag.textContent)
+  click(root.querySelector('[data-action="library"]'))
+  await settle(50)
+  assert.deepEqual(tagsOn(), [])
+  // Escape puts it away, as Cancel does.
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await settle(50)
+  assert.equal(root.querySelector('.library'), null)
+  // And the other kept its own: what was open, and the tag its papers were narrowed by.
+  await goHome()
+  await openCard('ws-2')
   assert.equal(
     root.querySelector('.editor-bar .editor-title')?.textContent,
     'Summary — Levinsohn & Petrin (2003)',
   )
-  click(root.querySelector('.session[data-session="conv-1"] a'))
-  await settle(300)
+  assert.deepEqual(keptIn('ws-2').tags.length, 1)
+  click(root.querySelector('[data-action="library"]'))
+  await settle(50)
+  assert.equal(tagsOn().length, 1, 'the tags of a workspace were not kept with it')
+  click(root.querySelector('.library [data-action="cancel-open"]'))
+  await settle(50)
+  await goHome()
+  await openCard('ws-1')
 
   // ---- in a wide window the name on a pane's bar is pressed for what else of
   // its kind is open in the session, as the chat's is for the conversations.
@@ -903,14 +1099,23 @@ test('the library, what is open, and the panel about it', async (t) => {
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 
-test('on a phone: the session at the top, one pane at a time, and a bar afloat at the bottom', async (t) => {
-  // A second session, holding other things: the summary of the paper, and the paper.
+test('on a phone: the workspace named at the top, one pane at a time, and a bar afloat at the bottom', async (t) => {
+  // A second workspace, holding other things: the summary of the paper, and
+  // the paper; and its own conversation.
+  const otherWork = {
+    ...WORKSPACE,
+    workspace_id: 'ws-2',
+    title: 'The other line of work',
+    untitled: false,
+    view: { target: { kind: 'summary', documentId: 'doc-001' }, documentId: 'doc-001', page: 1, attached: [], library: false },
+  }
   const other = {
     ...CONVERSATION,
     conversation_id: 'conv-2',
-    title: 'The other line of work',
+    title: 'New conversation',
+    untitled: true,
     turn_count: 0,
-    view: { target: { kind: 'summary', documentId: 'doc-001' }, documentId: 'doc-001', page: 1, attached: [], library: false },
+    workspace_id: 'ws-2',
   }
   const routes = new Map(ROUTES)
   routes.set('/api/notes/welcome', {
@@ -920,8 +1125,9 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
   routes.set('/api/documents/doc-001/summary', { document_id: 'doc-001', text: '## Summary\n\nSomething.\n', revision: 'rev-s', status: 'ready' })
   routes.set('/api/related?note', { papers: [{ document_id: 'doc-001', count: 1 }] })
   routes.set('/api/related?paper', { notes: [], mentions: [], mentioned_by: [], same_tags: [] })
-  routes.set('/api/state', { ...STATE, conversations: [CONVERSATION, other], auth: { password: true } })
+  routes.set('/api/state', { ...STATE, conversations: [CONVERSATION, other], workspaces: [WORKSPACE, otherWork], auth: { password: true } })
   routes.set('/api/conversations', { conversations: [CONVERSATION, other] })
+  routes.set('/api/workspaces', { workspaces: [WORKSPACE, otherWork] })
   routes.set('/api/conversations/conv-2', { ...other, messages: [], runs: [], turns: [], latest_seq: 10 })
   routes.set('/api/conversations/conv-1/messages', { run_id: 'run-9', conversation_id: 'conv-1', status: 'queued' })
   routes.set('/api/version', { version: '0.3.8', checks_for_updates: false, latest: null, update_available: false, release_url: null })
@@ -966,28 +1172,37 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
     ])
   const inLibrary = () => root.querySelector('.body > .library') !== null
   const libraryOn = () => root.querySelector('.library .mode-tabs button.on')?.dataset.show
-  /** Go to a session, or start one, from the menu in the top bar. */
-  const pick = async (name) => {
-    click(root.querySelector('.topbar .conv-button'))
-    await settle(30)
-    const item = [...root.querySelectorAll('.topbar .conv-menu .menu-item')].find((node) =>
-      node.textContent.includes(name),
+  const cardOf = (name) =>
+    [...root.querySelectorAll('.home .ws-card')].find((node) =>
+      node.querySelector('.ws-card-name').textContent.includes(name),
     )
-    click(item)
+  /** Go to a workspace, or start one, from the page that lists them. */
+  const pick = async (name) => {
+    const home = root.querySelector('.topbar [data-action="home"]')
+    if (home) {
+      click(home)
+      await settle(150)
+    }
+    if (name === 'New workspace') click(root.querySelector('.home [data-action="new-workspace"]'))
+    else click(cardOf(name).querySelector('a.ws-card-open'))
   }
 
   // The shell knows it is a phone, and the stylesheet hangs off that.
   assert.ok(shell.classList.contains('phone'), shell.className)
 
-  // The top bar is the session's: its name with the list of the others behind
-  // it. Not the project, not the library, not a row of tabs — and not the way
-  // to the panel about what is on show, which is in the pane's own line.
+  // The top bar is one slim line: the way home, and the name of the
+  // workspace. Not the project, not the library, not a list of the others —
+  // and not the way to the panel about what is on show, which is in the
+  // pane's own line.
   assert.equal(root.querySelector('.topbar h1'), null, 'the project has a place in the bar')
   assert.equal(root.querySelector('.topbar [data-action="library"]'), null, 'the library is in the top bar')
-  assert.equal(root.querySelector('.topbar .sessions'), null, 'the row of sessions does not fit')
-  assert.ok(
-    (root.querySelector('.topbar .conv-button')?.textContent ?? '').includes('What does the paper assume?'),
-    'the session on screen is not named',
+  assert.equal(root.querySelector('.topbar .sessions'), null, 'a row of workspaces does not fit')
+  assert.equal(root.querySelector('.topbar .conv-button'), null, 'the others are listed from the bar')
+  assert.ok(root.querySelector('.topbar [data-action="home"]'), 'no way home')
+  assert.equal(
+    root.querySelector('.topbar .ws-name')?.textContent,
+    'What does the paper assume?',
+    'the workspace on screen is not named',
   )
   assert.equal(root.querySelector('.topbar [data-action="about"]'), null, 'the way to the panel is by the session')
   assert.equal(root.querySelector('.topbar .sync-button'), null)
@@ -1071,7 +1286,19 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
   assert.equal(root.querySelector('.chat-head'), null, 'the chat has the wide window\'s header')
   assert.equal(root.querySelector('.chat .pane-head .pane-title-text')?.textContent, 'What does the paper assume?')
   // One thing was asked: there is no list of them to let down.
-  assert.equal(root.querySelector('.chat .pane-head button'), null)
+  assert.equal(root.querySelector('.chat .pane-head button.pane-title'), null)
+  // Beside it, the conversations of the workspace: this one, a new one, and
+  // one to bring over from another workspace.
+  click(root.querySelector('.chat .pane-head .conv-wrap.compact .conv-button'))
+  await settle(30)
+  const chats = root.querySelector('.chat .pane-head .conv-menu')
+  assert.equal(chats?.querySelector('.conv-title')?.textContent, 'What does the paper assume?')
+  assert.ok(chats.querySelector('[data-action="new-conversation"]') && chats.querySelector('[data-action="import-conversation"]'))
+  // The other workspace's is not among them.
+  assert.equal(chats.querySelector('.conv-list .menu-item'), null)
+  click(root.querySelector('.chat .pane-head .conv-wrap.compact .conv-button'))
+  await settle(30)
+  assert.equal(root.querySelector('.conv-menu'), null)
   assert.equal(root.querySelector('.view-tabs'), null, 'the transcript is offered')
   assert.equal(root.querySelector('[data-action="hide-chat"]'), null)
 
@@ -1155,56 +1382,40 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
   await settle(30)
   assert.equal(inLibrary(), false)
 
-  // The session's menu is the row of tabs, folded. It says whose sessions
-  // these are, and for each what it holds: going to one is going to the set.
-  click(root.querySelector('.topbar .conv-button'))
-  await settle(30)
-  const menu = root.querySelector('.topbar .conv-menu')
-  assert.ok(menu, 'no menu of sessions')
-  assert.equal(menu.querySelector('.menu-project')?.textContent, 'Demo')
+  // The other workspaces are on the page that lists them, which the way
+  // home leads to: each a card that says what it holds. What is about the
+  // project and this window, not about a workspace, is at the foot of it.
+  click(root.querySelector('.topbar [data-action="home"]'))
+  await settle(150)
+  assert.equal(window.location.pathname, '/')
+  assert.equal(root.querySelector('.phone-bar'), null, 'the bar of a workspace is on the page that lists them')
+  assert.equal(root.querySelector('.topbar h1')?.textContent, 'Litmark')
+  assert.equal(root.querySelector('.home .home-project')?.textContent, 'Demo')
   const held = (node) => [...node.querySelectorAll('.menu-holds .held')].map((item) => item.textContent)
-  assert.deepEqual(held(menu.querySelector('.conv-current')), ['Welcome'])
-  const others = [...menu.querySelectorAll('.menu-item')].filter((item) => item.querySelector('.menu-holds'))
-  assert.deepEqual(
-    others.map((item) => [item.querySelector('.menu-label').textContent, held(item)]),
-    [['The other line of work', ['Summary', 'A Paper']]],
-  )
-  assert.ok((menu.textContent ?? '').includes('New session'), menu.textContent)
-  assert.ok([...menu.querySelectorAll('.conv-actions .link')].some((node) => node.textContent === 'Rename'))
-
-  // The capsule in the top bar carries the mark of sessions and how many are
-  // open, as the tabs along the bottom do for notes and papers. The other
-  // one is listed as open, with a way to put it away.
-  const capsule = root.querySelector('.topbar .conv-button')
-  const sessionsOpen = () => capsule.querySelector('.sessions-lead .phone-tab-count')?.textContent ?? null
-  const sections = () => [...root.querySelectorAll('.topbar .conv-menu .menu-section')].map((node) => node.textContent)
-  assert.ok(capsule.querySelector('.sessions-lead svg'), 'no mark of sessions on the capsule')
-  assert.equal(sessionsOpen(), '2')
-  assert.deepEqual(sections(), ['Open sessions'])
-  const putAway = menu.querySelector('.menu-row .menu-put-away')
-  assert.equal(putAway?.getAttribute('aria-label'), 'Put away The other line of work')
-  // Put away, it is not counted as open, and is still there to come back to.
-  click(putAway)
+  assert.deepEqual(held(cardOf('What does the paper assume?')), ['Welcome'])
+  assert.deepEqual(held(cardOf('The other line of work')), ['Summary', 'A Paper'])
+  // Where it stands with git, signing out, the version.
+  const foot = root.querySelector('.home .home-foot')
+  assert.ok((foot?.querySelector('.sync-button')?.textContent ?? '').includes('2 to save'))
+  assert.equal(foot.querySelector('[data-action="sign-out"]')?.textContent, 'Sign out')
+  assert.equal(root.querySelector('.topbar .version-number')?.textContent, 'v0.3.8')
+  assert.ok(root.querySelector('.home [data-action="new-workspace"]'))
+  // Put away, a workspace is off the page, and is still there to come back to.
+  click(cardOf('The other line of work').querySelector('[data-action="put-away-workspace"]'))
   await settle(300)
-  assert.ok(window.requests.includes('PATCH /api/conversations/conv-2'), window.requests.join('\n'))
-  assert.equal(sessionsOpen(), '1')
-  assert.deepEqual(sections(), ['Put away'])
-  assert.equal(root.querySelector('.topbar .conv-menu .menu-row'), null)
-  assert.ok(
-    [...root.querySelectorAll('.topbar .conv-menu .menu-item')].some((item) => item.textContent.includes('The other line of work')),
-    'the session put away is gone from the list',
-  )
+  assert.ok(window.requests.includes('PATCH /api/workspaces/ws-2'), window.requests.join('\n'))
+  assert.equal(root.querySelector('.home > .ws-cards .ws-card[data-workspace="ws-2"]'), null)
+  assert.ok(root.querySelector('.home .home-away .ws-card[data-workspace="ws-2"]'), 'the workspace put away is gone')
   assert.ok(!window.requests.some((request) => request.startsWith('DELETE')), 'putting away deleted something')
-  click(root.querySelector('.topbar .conv-button'))
-  await settle(30)
 
   // Going to the other session changes the panes, not only the conversation:
   // its text is the one on show, and there is a paper behind Paper.
   await pick('The other line of work')
   await settle(300)
-  assert.ok((root.querySelector('.topbar .conv-button')?.textContent ?? '').includes('The other line of work'))
-  // Gone to, a session that was put away is open again.
-  assert.equal(sessionsOpen(), '2')
+  assert.equal(window.location.pathname, '/w/ws-2')
+  assert.equal(root.querySelector('.topbar .ws-name')?.textContent, 'The other line of work')
+  // Gone to, a workspace that was put away is among the others again.
+  assert.equal(routes.get('/api/workspaces').workspaces.find((w) => w.workspace_id === 'ws-2').closed, false)
   assert.deepEqual(panes(), { main: true, source: false, 'chat-drawer': false })
   assert.deepEqual(tabs(), [['text', true, false], ['paper', false, false], ['chat', false, false]])
   assert.equal(root.querySelector('.main .pane-title-text')?.textContent, 'Summary — A Paper')
@@ -1238,17 +1449,6 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
   click(root.querySelectorAll('.main .contents-list button')[1])
   await settle(30)
   assert.equal(root.querySelector('.contents-list'), null, 'the contents stayed down')
-
-  // What is about the project and this window is at the foot of the list of
-  // sessions: where it stands with git, signing out, the version.
-  click(root.querySelector('.topbar .conv-button'))
-  await settle(100)
-  const foot = root.querySelector('.topbar .conv-menu .menu-foot')
-  assert.ok((foot?.querySelector('.sync-button')?.textContent ?? '').includes('2 to save'))
-  assert.equal(foot.querySelector('[data-action="sign-out"]')?.textContent, 'Sign out')
-  assert.equal(foot.querySelector('.version-number')?.textContent, 'v0.3.8')
-  click(root.querySelector('.topbar .conv-button'))
-  await settle(30)
 
   // The panel is a sheet, about the text whose line it was asked for from:
   // what the note is and what it is tied to. Not its contents, which are
@@ -1362,18 +1562,22 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
   await settle(30)
   assert.equal(tab('chat').dataset.sign, undefined)
 
-  // A new session has nothing in it yet: the library is what is shown.
-  await pick('New session')
+  // A new workspace has nothing in it yet: where something is opened from is what is shown.
+  await pick('New workspace')
   await settle(300)
-  assert.equal(root.querySelector('.topbar .conv-menu'), null)
-  assert.ok(inLibrary(), 'a new session did not start at the library')
+  assert.ok(inLibrary(), 'a new workspace did not start where something is opened from')
   assert.deepEqual(tabs(), [['text', false, true], ['paper', false, true], ['chat', false, false]])
-  assert.ok(window.location.pathname.startsWith('/s/conv-'), window.location.pathname)
+  assert.ok(window.location.pathname.startsWith('/w/ws-'), window.location.pathname)
+  // Put away with nothing opened, there is a pane to be in: an empty one.
+  click(root.querySelector('.library [data-action="cancel-open"]'))
+  await settle(50)
+  assert.equal(inLibrary(), false, 'there is no way out of where something is opened from')
+  assert.ok(root.querySelector('.main.pane.on .empty-pane'))
   // Which tab was on is this window's business: it is no part of the saved view.
   await settle(900)
-  const saved = routes.get('/api/conversations').conversations.find((c) => c.conversation_id === 'conv-1')
-  // What is open in the session is.
-  assert.deepEqual(Object.keys(saved.view ?? {}).sort(), ['attached', 'documentId', 'library', 'page', 'papers', 'target', 'texts'])
+  const saved = routes.get('/api/workspaces').workspaces.find((w) => w.workspace_id === 'ws-1')
+  // What is open in the workspace is, with its tags and the conversation on show.
+  assert.deepEqual(Object.keys(saved.view ?? {}).sort(), ['attached', 'conversation', 'documentId', 'library', 'page', 'papers', 'tags', 'target', 'texts'])
   assert.deepEqual(saved.view.texts, [{ kind: 'summary', documentId: 'doc-001' }])
   assert.deepEqual(saved.view.papers, ['doc-001'])
 
@@ -1381,15 +1585,14 @@ test('on a phone: the session at the top, one pane at a time, and a bar afloat a
 })
 
 test('Duo: two panes at a time, the one worked in kept, and the one that steps out left as a strip', async (t) => {
-  // A session with a note and a paper open in it: with the chat, three panes.
+  // A workspace with a note and a paper open in it: with the chat, three panes.
   const working = {
-    ...CONVERSATION,
+    ...WORKSPACE,
     view: { target: { kind: 'note', noteId: 'welcome' }, documentId: 'doc-001', page: 1, attached: [], library: false },
   }
   const routes = new Map(ROUTES)
-  routes.set('/api/state', { ...STATE, conversations: [working] })
-  routes.set('/api/conversations', { conversations: [working] })
-  routes.set('/api/conversations/conv-1', { ...ROUTES.get('/api/conversations/conv-1'), view: working.view })
+  routes.set('/api/state', { ...STATE, workspaces: [working] })
+  routes.set('/api/workspaces', { workspaces: [working] })
   const bundle = readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8')
   const open = async (width) => {
     const dom = buildDom({ routes: new Map(routes), width })
@@ -1507,12 +1710,12 @@ test('a tablet held upright has the one-pane layout; on its side, the panes side
     return {
       phone: root.querySelector('.shell').classList.contains('phone'),
       bar: root.querySelector('.phone-bar') !== null,
-      sessions: root.querySelector('.topbar .sessions') !== null,
+      open: root.querySelector('.topbar [data-action="library"]') !== null,
       sidebar: root.querySelector('.body > .sidebar') !== null,
     }
   }
-  const onePane = { phone: true, bar: true, sessions: false, sidebar: false }
-  const sideBySide = { phone: false, bar: false, sessions: true, sidebar: true }
+  const onePane = { phone: true, bar: true, open: false, sidebar: false }
+  const sideBySide = { phone: false, bar: false, open: true, sidebar: true }
   // An iPad upright, and the last width on that side of the cutoff.
   assert.deepEqual(await at(820, 1180, true), onePane)
   assert.deepEqual(await at(899), onePane)

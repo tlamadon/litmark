@@ -125,17 +125,13 @@ export function useTyping(enabled: boolean): boolean {
 }
 
 export interface PhoneTopProps {
-  /**
-   * The session on screen, with the menu of the others: the row of tabs,
-   * folded. It has the bar to itself — a session is the text, the paper and
-   * the conversation that go together, and going to another changes all three.
-   */
-  session: ComponentChildren
+  /** The way back to the page of workspaces, and the name of the one on screen. */
+  home: ComponentChildren
   /** The connection to the server is down, and being tried again. */
   reconnecting: boolean
   /**
-   * The version running. Its number is at the foot of the session's menu; what
-   * is drawn of it here is only what speaks up — a later release, a page to reload.
+   * The version running. Its number is on the page of workspaces; what is
+   * drawn of it here is only what speaks up — a later release, a page to reload.
    */
   version: ComponentChildren
   /**
@@ -146,14 +142,15 @@ export interface PhoneTopProps {
 }
 
 /**
- * The bar along the top, made as the one along the bottom is: the session in
- * a capsule, which opens downwards into the list of sessions. Nothing else is
- * in it: what is about the note or the paper on show is in that pane's own line.
+ * The bar along the top: one slim line that says which workspace this is and
+ * has the way out of it. The room is the work's: what is about the note or
+ * the paper on show is in that pane's own line.
  */
 export function PhoneTop(props: PhoneTopProps) {
   return (
     <header class="topbar phone-top">
-      {props.session}
+      {props.home}
+      <span class="spacer" />
       {props.reconnecting && (
         <span class="badge warn" title="Reconnecting…" aria-label="Reconnecting…">
           …
@@ -209,29 +206,7 @@ const ICONS = {
   paper: 'M4.25 1.9h4.9l2.6 2.7v9.5h-7.5zM9 1.9v2.9h2.75',
   // What is said.
   chat: 'M2.6 3.1h10.8v7.6H8.2L5.2 13.4v-2.7H2.6z',
-  // Sessions: several sets of work, one over another.
-  sessions: 'M8 2.3 13.5 5 8 7.7 2.5 5zM2.7 8 8 10.6 13.3 8M2.7 10.9 8 13.5l5.3-2.6',
 } as const
-
-/**
- * The head of the session's capsule in the top bar: the mark of sessions, and
- * on it how many are open — as the tabs along the bottom say how many notes
- * and papers are.
- */
-export function SessionsLead(props: { count: number; needsLooking?: boolean }) {
-  return (
-    <span class="phone-tab-icon sessions-lead">
-      <PhoneIcon name="sessions" />
-      {/* Something at the foot of the menu wants looking at: sync needs a decision, or failed. */}
-      {props.needsLooking && <span class="dot bad sessions-attention" />}
-      {props.count > 0 && (
-        <span class="phone-tab-count" aria-hidden="true">
-          {props.count}
-        </span>
-      )}
-    </span>
-  )
-}
 
 export function PhoneIcon(props: { name: keyof typeof ICONS; size?: number }) {
   const size = props.size ?? 20

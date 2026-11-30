@@ -1,14 +1,18 @@
 /**
  * Which conversation the panel is in, and the others it could be.
  *
- * The header button names the current conversation; its menu lists every one
- * kept for this project and switches to any of them, or starts a new one.
- * Switching is free: each conversation keeps its own thread with the agent, a
- * run in one carries on while another is open, and the list says which are
- * working and which have answered since they were last looked at.
+ * A workspace has its own conversations. The header button names the one on
+ * show; its menu lists the others had in this workspace and switches to any
+ * of them, or starts a new one. Switching is free: each conversation keeps
+ * its own thread with the agent, a run in one carries on while another is
+ * open, and the list says which are working and which have answered since
+ * they were last looked at.
+ *
+ * A conversation had somewhere else — in another workspace, or in none — is
+ * not listed, but can be brought over: it is then this workspace's, and no
+ * longer the other's.
  */
 
-import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { api, type ConversationSummary } from '../api'
@@ -41,7 +45,15 @@ export function conversationMeta(conversation: ConversationSummary): string {
   return bits.join(' · ') || 'nothing asked yet'
 }
 
+/** Conversations had somewhere else, under where that is. */
+export interface ElsewhereGroup {
+  /** The workspace they are in, by the name it goes by; or that they are in none. */
+  label: string
+  conversations: ConversationSummary[]
+}
+
 export interface ConversationMenuProps {
+  /** The conversations of the workspace on screen, and the background one. */
   conversations: ConversationSummary[]
   currentId: string | null
   /** Conversations that finished a run while another was open. */
@@ -50,43 +62,20 @@ export interface ConversationMenuProps {
   onNew: () => void
   onRename: (id: string, title: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
+  /** The conversations of the other workspaces, and those in none. */
+  elsewhere?: ElsewhereGroup[]
+  /** Bring one of them into this workspace. Rejects with the reason. */
+  onImport?: (id: string) => Promise<void>
   /**
-   * What a conversation goes by, where its own title says nothing yet: the
-   * shell's name for a session, by what is open in it. Left out, the title.
+   * Only the mark of a menu, not the name of the conversation: where the
+   * line it is on already says what is being read.
    */
-  labelFor?: (conversation: ConversationSummary) => string
-  /**
-   * The menu stands in for the row of sessions — on a phone, in the top bar —
-   * and speaks of sessions: each is its conversation and its view.
-   */
-  sessions?: boolean
-  /**
-   * What each session holds besides its conversation — the text and the paper
-   * open in it — drawn under its name: going to one changes those too.
-   */
-  holds?: (conversation: ConversationSummary) => ComponentChildren
-  /** The project these belong to, said at the head of the menu. */
-  project?: { name: string; root: string }
-  /**
-   * The sessions that are open, in the order of their row — the one on screen
-   * among them. Given, the menu lists those first, each with a way to put it
-   * away, and the ones put away after them.
-   */
-  row?: ConversationSummary[]
-  /** Put a session away. Nothing is deleted; it stays in the menu, further down. */
-  onPutAway?: (id: string) => void
-  /** Drawn at the head of the button: on a phone, the mark of sessions and how many are open. */
-  lead?: ComponentChildren
-  /**
-   * Drawn at the foot of the menu: what is about the project and this window
-   * rather than about a session — sync, signing out, the version.
-   */
-  foot?: ComponentChildren
+  compact?: boolean
 }
 
 export function ConversationMenu(props: ConversationMenuProps) {
   const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState<'list' | 'rename' | 'delete'>('list')
+  const [mode, setMode] = useState<'list' | 'rename' | 'delete' | 'import'>('list')
   const [title, setTitle] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const wrap = useRef<HTMLDivElement | null>(null)
@@ -96,18 +85,10 @@ export function ConversationMenu(props: ConversationMenuProps) {
   }, [mode])
 
   const current = props.conversations.find((c) => c.conversation_id === props.currentId) ?? null
-  const nameOf = (conversation: ConversationSummary): string =>
-    conversation.kind === 'chat' && props.labelFor
-      ? props.labelFor(conversation)
-      : conversation.title
   const others = props.conversations.filter((c) => c.conversation_id !== props.currentId)
   const chats = others.filter((c) => c.kind === 'chat')
-  // With the row given: the sessions open besides this one, as the row has
-  // them, and then the rest, most recently used first.
-  const inRow = new Set((props.row ?? []).map((c) => c.conversation_id))
-  const openOnes = (props.row ?? []).filter((c) => c.conversation_id !== props.currentId)
-  const earlier = props.row ? chats.filter((c) => !inRow.has(c.conversation_id)) : chats
   const background = others.filter((c) => c.kind !== 'chat')
+  const elsewhere = (props.elsewhere ?? []).filter((group) => group.conversations.length > 0)
   // What is going on elsewhere, said on the button so the menu need not be open.
   const working = others.filter((c) => c.status !== 'idle').length
   const answered = others.filter((c) => props.unread.has(c.conversation_id)).length
@@ -144,61 +125,57 @@ export function ConversationMenu(props: ConversationMenuProps) {
     }
   }
 
-  const item = (conversation: ConversationSummary) => (
+  const item = (conversation: ConversationSummary, onPick: (id: string) => void) => (
     <button
       key={conversation.conversation_id}
       type="button"
       class="menu-item"
       role="menuitem"
-      onClick={() => {
-        props.onSelect(conversation.conversation_id)
-        close()
-      }}
+      data-conversation={conversation.conversation_id}
+      onClick={() => onPick(conversation.conversation_id)}
     >
       <span class="menu-label">
         <StatusDot conversation={conversation} unread={props.unread} />
-        {nameOf(conversation)}
+        {conversation.title}
       </span>
-      {conversation.kind === 'chat' && props.holds?.(conversation)}
       <span class="menu-note">{conversationMeta(conversation)}</span>
     </button>
   )
-
-  /** A session that is open: the way to it, and beside it the way to put it away. */
-  const openItem = (conversation: ConversationSummary) => (
-    <div key={conversation.conversation_id} class="menu-row">
-      {item(conversation)}
-      {props.onPutAway && (
-        <button
-          type="button"
-          class="menu-put-away"
-          aria-label={`Put away ${nameOf(conversation)}`}
-          title="Put this session away. Nothing is deleted; it stays in this menu."
-          onClick={() => props.onPutAway?.(conversation.conversation_id)}
-        >
-          ×
-        </button>
-      )}
-    </div>
-  )
+  const go = (id: string): void => {
+    props.onSelect(id)
+    close()
+  }
 
   return (
-    <div class="conv-wrap" ref={wrap}>
+    <div class={props.compact ? 'conv-wrap compact' : 'conv-wrap'} ref={wrap}>
       <button
         type="button"
         class={open ? 'conv-button on' : 'conv-button'}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label={props.compact ? 'The conversations of this workspace' : undefined}
         title={
           current
-            ? `In “${nameOf(current)}”. Click to switch, rename or start another.`
+            ? `In “${current.title}”. Click to switch, rename or start another.`
             : 'Choose a conversation'
         }
         onClick={() => (open ? close() : setOpen(true))}
       >
-        {props.lead}
+        {props.compact && (
+          // Several things said: the conversations, of which this is one.
+          <svg class="conv-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true">
+            <path
+              d="M1.8 2.6h8.4v5.6H6.2L4 10V8.2H1.8zM11.6 5.4h2.6v5.2h-1.6v1.6l-2-1.6H7.4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+          </svg>
+        )}
+        {props.compact && chats.length > 0 && <span class="conv-count">{chats.length + 1}</span>}
         {current && <StatusDot conversation={current} unread={props.unread} />}
-        <span class="conv-label">{current ? nameOf(current) : 'Conversations'}</span>
+        <span class="conv-label">{current ? current.title : 'Conversations'}</span>
         {(working > 0 || answered > 0) && (
           <span
             class={answered > 0 ? 'conv-elsewhere answered' : 'conv-elsewhere'}
@@ -217,18 +194,45 @@ export function ConversationMenu(props: ConversationMenuProps) {
         </span>
       </button>
 
-      {open && (
-        <div class="conv-menu" role="menu">
-          {props.project && (
-            <div class="menu-project" title={props.project.root}>
-              {props.project.name}
+      {open && mode === 'import' && (
+        <div class="conv-menu" role="menu" data-mode="import">
+          <div class="conv-current">
+            <div class="menu-kicker">Bring a conversation into this workspace</div>
+            <div class="menu-note">
+              It is this workspace's from then on, and no longer the other's.
             </div>
+            <div class="conv-actions">
+              <button type="button" class="link" data-action="import-back" onClick={() => setMode('list')}>
+                ← Back
+              </button>
+            </div>
+            {problem !== null && (
+              <div class="conv-problem" role="alert">
+                {problem}
+              </div>
+            )}
+          </div>
+          {elsewhere.length === 0 && (
+            <div class="menu-note menu-empty">There are no conversations anywhere else.</div>
           )}
+          {elsewhere.map((group) => (
+            <div key={group.label} class="conv-group">
+              <div class="menu-section">{group.label}</div>
+              <div class="conv-list">
+                {group.conversations.map((conversation) =>
+                  item(conversation, (id) => void attempt(() => props.onImport!(id))),
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {open && mode !== 'import' && (
+        <div class="conv-menu" role="menu">
           {current && (
             <div class="conv-current">
-              <div class="menu-kicker">
-                {current.kind !== 'chat' ? 'Looking at' : props.sessions ? 'This session' : 'Talking in'}
-              </div>
+              <div class="menu-kicker">{current.kind !== 'chat' ? 'Looking at' : 'Talking in'}</div>
               {mode === 'rename' ? (
                 <form
                   class="conv-rename"
@@ -249,9 +253,8 @@ export function ConversationMenu(props: ConversationMenuProps) {
                   </button>
                 </form>
               ) : (
-                <div class="conv-title">{nameOf(current)}</div>
+                <div class="conv-title">{current.title}</div>
               )}
-              {current.kind === 'chat' && props.holds?.(current)}
               <div class="menu-note">{conversationMeta(current)}</div>
 
               {mode === 'delete' ? (
@@ -287,20 +290,6 @@ export function ConversationMenu(props: ConversationMenuProps) {
                   <a class="link" href={api.exportUrl(current.conversation_id, 'markdown')} download>
                     Export
                   </a>
-                  {current.kind === 'chat' && props.onPutAway && (
-                    <button
-                      type="button"
-                      class="link"
-                      data-action="put-away"
-                      title="Put this session away. Nothing is deleted; it stays in this menu."
-                      onClick={() => {
-                        props.onPutAway?.(current.conversation_id)
-                        close()
-                      }}
-                    >
-                      Put away
-                    </button>
-                  )}
                   {current.kind === 'chat' && (
                     <button
                       type="button"
@@ -328,41 +317,45 @@ export function ConversationMenu(props: ConversationMenuProps) {
             type="button"
             class="menu-item"
             role="menuitem"
+            data-action="new-conversation"
             onClick={() => {
               props.onNew()
               close()
             }}
           >
-            <span class="menu-label">{props.sessions ? '＋ New session' : '＋ New conversation'}</span>
-            <span class="menu-note">
-              {props.sessions
-                ? 'Its own text, paper and conversation; this one stays here to come back to.'
-                : 'The agent starts fresh; this one stays here to come back to.'}
-            </span>
+            <span class="menu-label">＋ New conversation</span>
+            <span class="menu-note">The agent starts fresh; this one stays here to come back to.</span>
           </button>
+          {props.onImport && (
+            <button
+              type="button"
+              class="menu-item"
+              role="menuitem"
+              data-action="import-conversation"
+              onClick={() => {
+                setProblem(null)
+                setMode('import')
+              }}
+            >
+              <span class="menu-label">Import…</span>
+              <span class="menu-note">
+                Bring a conversation over from another workspace
+                {elsewhere.length === 0 ? ' — there is none yet.' : '.'}
+              </span>
+            </button>
+          )}
 
-          {openOnes.length > 0 && (
-            <>
-              <div class="menu-section">Open sessions</div>
-              <div class="conv-list">{openOnes.map(openItem)}</div>
-            </>
-          )}
-          {earlier.length > 0 && (
-            <div class="menu-section">
-              {props.row ? 'Put away' : props.sessions ? 'Other sessions' : 'Earlier conversations'}
-            </div>
-          )}
-          <div class="conv-list">{earlier.map(item)}</div>
+          {chats.length > 0 && <div class="menu-section">Also in this workspace</div>}
+          <div class="conv-list">{chats.map((conversation) => item(conversation, go))}</div>
 
           {background.length > 0 && (
             <>
               <div class="menu-section" title="Work the application started itself">
                 Background
               </div>
-              <div class="conv-list">{background.map(item)}</div>
+              <div class="conv-list">{background.map((conversation) => item(conversation, go))}</div>
             </>
           )}
-          {props.foot && <footer class="sheet-foot menu-foot">{props.foot}</footer>}
         </div>
       )}
     </div>

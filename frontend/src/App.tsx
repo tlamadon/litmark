@@ -21,6 +21,7 @@ import {
   api,
   type ChangeRecord,
   type ConversationSummary,
+  type WorkspaceSummary,
   type DocumentRecord,
   type MessageContext,
   type NoteSummary,
@@ -34,7 +35,6 @@ import {
 } from './api'
 import { AskAbout, type AskPane, type Passage } from './AskAbout'
 import { Chat } from './chat/Chat'
-import { ConversationMenu } from './chat/ConversationMenu'
 import type { OpenTarget } from './chat/describe'
 import { MarkdownEditor, type RevealResult } from './editor/MarkdownEditor'
 import { EventStream, type ServerEvent } from './events'
@@ -53,11 +53,11 @@ import {
   PhoneBar,
   PhoneTop,
   SessionHolds,
-  SessionsLead,
   useWidths,
   useTyping,
 } from './Phone'
 import { DuoButton, SeatStrip, SeatTabs } from './Duo'
+import { Brand, Home, HomeButton, WorkspaceName, type WorkspaceFacts } from './Home'
 import {
   broughtBack,
   putAway,
@@ -91,13 +91,14 @@ import {
   addressOf,
   besideClosed,
   closed,
-  isUntouched,
+  conversationsOf,
+  conversationToShow,
+  HOME_ADDRESS,
   opened,
-  openSessions,
   readView,
   sessionInAddress,
-  Sessions,
   targetKey,
+  workspaceInAddress,
   type SessionView,
 } from './Sessions'
 import { SessionPanel } from './SessionPanel'
@@ -251,22 +252,6 @@ function middleOf(reference: ReferenceRecord | null): number | null {
 const NO_MARKS: PdfMark[] = []
 
 /** Which conversation was open, so a reload comes back to it. */
-function rememberedConversation(root: string): string | null {
-  try {
-    return window.localStorage.getItem(`litmark:conversation:${root}`)
-  } catch {
-    return null // Storage can be refused; the most recent conversation stands in.
-  }
-}
-
-function rememberConversation(root: string, id: string): void {
-  try {
-    window.localStorage.setItem(`litmark:conversation:${root}`, id)
-  } catch {
-    /* as above */
-  }
-}
-
 export function App() {
   const [state, setState] = useState<ProjectState | null>(null)
   const [fatal, setFatal] = useState<string | null>(null)
@@ -293,7 +278,19 @@ export function App() {
   const [gotoNonce, setGotoNonce] = useState(0)
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
+  // The conversation on show: one of the workspace's own.
   const [conversationId, setConversationId] = useState<string | null>(null)
+  // The lines of work in the project, and the one on screen. With none on
+  // screen the window is on the page that lists them.
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null)
+  const workspaceRef = useRef<string | null>(null)
+  workspaceRef.current = workspaceId
+  const workspacesRef = useRef<WorkspaceSummary[]>([])
+  workspacesRef.current = workspaces
+  // Whether the first of everything has been read: until then there is no
+  // telling a project with no workspace from one not yet heard of.
+  const [started, setStarted] = useState(false)
   // Conversations that finished a run while another was on screen.
   const [unread, setUnread] = useState<ReadonlySet<string>>(new Set())
   const unreadRef = useRef(unread)
@@ -438,8 +435,8 @@ export function App() {
   const revealRef = useRef<((referenceId: string) => RevealResult) | null>(null)
   const gotoHeadingRef = useRef<((headingIndex: number) => void) | null>(null)
 
-  // A session is a conversation and its view. What each one had on screen, as
-  // this window knows it — ahead of what the server was last told.
+  // A workspace keeps its view. What each one had on screen, as this window
+  // knows it — ahead of what the server was last told.
   const viewsRef = useRef(new Map<string, SessionView>())
   // What the server was last told of each, so the same thing is not said twice.
   const savedViews = useRef(new Map<string, string>())
@@ -505,7 +502,7 @@ export function App() {
   // leaves that text behind as somewhere to come back to.
   useEffect(() => {
     const last = lastShown.current
-    lastShown.current = { session: conversationId, target }
+    lastShown.current = { session: workspaceId, target }
     const back = steppingBack.current
     steppingBack.current = false
     const leaving = last ? keyOf(last.target) : null
@@ -513,17 +510,17 @@ export function App() {
     // A text newly opened is at its first line; one come back to is where it was left.
     if (!back) textPlaces.current.set(docKey, 0)
     // A session come to has its own trail; nothing was left to get there.
-    if (back || !last || !conversationId || last.session !== conversationId) return
+    if (back || !last || !workspaceId || last.session !== workspaceId) return
     if (leaving === null || last.target.kind === 'empty') return
-    const trail = trailOf(conversationId).text
+    const trail = trailOf(workspaceId).text
     trail.push({ target: last.target, at: textPlaces.current.get(leaving) ?? 0 })
     if (trail.length > TRAIL_LENGTH) trail.shift()
     redrawTrail((tick) => tick + 1)
-  }, [docKey, conversationId])
+  }, [docKey, workspaceId])
 
   /** Back to the text that was open before this one, where it was left. */
   const stepBackText = useCallback((): void => {
-    const id = conversationRef.current
+    const id = workspaceRef.current
     const project = stateRef.current
     if (!id || !project) return
     const trail = trailOf(id).text
@@ -546,7 +543,7 @@ export function App() {
    * entry of the contents, another paper: it is kept as somewhere to return to.
    */
   const leavePage = useCallback((): void => {
-    const id = conversationRef.current
+    const id = workspaceRef.current
     const documentId = openDocumentRef.current?.document_id
     if (!id || !documentId) return
     const trail = trailOf(id).paper
@@ -560,7 +557,7 @@ export function App() {
 
   /** Back to the page, and the paper, the reader was taken away from. */
   const stepBackPaper = useCallback((): void => {
-    const id = conversationRef.current
+    const id = workspaceRef.current
     const project = stateRef.current
     if (!id || !project) return
     const trail = trailOf(id).paper
@@ -602,6 +599,17 @@ export function App() {
     }
   }, [])
 
+  const refreshWorkspaces = useCallback(async (): Promise<WorkspaceSummary[]> => {
+    try {
+      const { workspaces: next } = await api.listWorkspaces()
+      setWorkspaces(next)
+      workspacesRef.current = next
+      return next
+    } catch {
+      return workspacesRef.current // The list catches up on the next event.
+    }
+  }, [])
+
   const refreshSync = useCallback(async (): Promise<void> => {
     try {
       setSync(await api.syncStatus())
@@ -617,15 +625,12 @@ export function App() {
     window.clearTimeout(pending.timer)
     pendingView.current = null
     savedViews.current.set(pending.id, pending.json)
-    api.saveView(pending.id, pending.view).then(
+    api.saveWorkspaceView(pending.id, pending.view).then(
       () => {
-        // The list this window holds learns it too: a session with a view is
-        // one that stays in the row.
-        setConversations((known) =>
-          known.map((conversation) =>
-            conversation.conversation_id === pending.id && conversation.view == null
-              ? { ...conversation, view: pending.view }
-              : conversation,
+        // The list this window holds learns it too: its card says what it holds.
+        setWorkspaces((known) =>
+          known.map((workspace) =>
+            workspace.workspace_id === pending.id ? { ...workspace, view: pending.view } : workspace,
           ),
         )
       },
@@ -637,14 +642,15 @@ export function App() {
   }, [])
 
   /**
-   * Put on screen what a session last had there: the note or paper, the page,
-   * what was attached. What is no longer in the project is simply not opened.
+   * Put on screen what a workspace last had there: the note or paper, the
+   * page, what was attached, the tags its papers were narrowed by. What is no
+   * longer in the project is simply not opened. Says what it was.
    */
   const restoreView = useCallback(
-    (id: string, project: ProjectState, known: ConversationSummary[]): void => {
+    (id: string, project: ProjectState, known: WorkspaceSummary[]): SessionView => {
       const view =
         viewsRef.current.get(id) ??
-        readView(known.find((conversation) => conversation.conversation_id === id)?.view)
+        readView(known.find((workspace) => workspace.workspace_id === id)?.view)
       const has = (documentId: string): boolean =>
         project.documents.some((document) => document.document_id === documentId)
       let next: MainTarget = view.target
@@ -657,9 +663,11 @@ export function App() {
       const paper = view.documentId
         ? (project.documents.find((document) => document.document_id === view.documentId) ?? null)
         : null
-      // Going somewhere takes the library away; coming back to a session that
-      // had it up is the one case where it is put back.
-      pendingLibrary.current = view.library
+      // Where something is opened from is not somewhere to come back to: a
+      // workspace is come back to at the work. With nothing open in it, there
+      // is nothing to come back to but that — and it can be put away.
+      pendingLibrary.current = next.kind === 'empty' && paper === null
+      setSelectedTags([...view.tags])
       setOpenTexts(view.texts.filter((text) => stillThere(project, text)))
       setOpenPapers(view.papers.filter(has))
       setTarget({ ...next })
@@ -672,50 +680,97 @@ export function App() {
       setSourceTakesOver(false)
       setContext({ document_ids: view.attached.filter(has) })
       restoredFor.current = id
+      return view
     },
     [],
   )
 
-  const selectConversation = useCallback(
-    (id: string, address: 'push' | 'replace' | 'keep' = 'push'): void => {
-      const leaving = conversationRef.current
+  /** The conversation on show, of the workspace's own: its transcript, and nothing else, changes. */
+  const selectConversation = useCallback((id: string): void => {
+    setConversationId(id)
+    setUnread((current) => {
+      if (!current.has(id)) return current
+      const next = new Set(current)
+      next.delete(id)
+      return next
+    })
+  }, [])
+
+  /**
+   * Go to a workspace: what it had on screen is put back, and the conversation
+   * that was on show in it. `wanted` is a conversation of its own to show
+   * instead — one an old address named.
+   */
+  const openWorkspace = useCallback(
+    (id: string, address: 'push' | 'replace' | 'keep' = 'push', wanted: string | null = null): void => {
+      const leaving = workspaceRef.current
       if (id !== leaving) {
-        // What the session being left had on screen is told before it is left.
+        // What the workspace being left had on screen is told before it is left.
         flushView()
-        // On a phone a session comes back on the tab it was left on — or on
-        // the chat, when it has answered since. One not yet seen in this
-        // window opens on what it holds: a session is more than its chat.
+        // On a phone a workspace comes back on the tab it was left on — or on
+        // the chat, when a conversation of its has answered since.
         if (leaving) phoneTabs.current.set(leaving, phoneTabRef.current)
-        if (unreadRef.current.has(id) || waitingRef.current.has(id)) setPhoneTab('chat')
+        const own = conversationsOf(conversationsRef.current, id)
+        const answered = own.some(
+          (c) => unreadRef.current.has(c.conversation_id) || waitingRef.current.has(c.conversation_id),
+        )
+        if (answered) setPhoneTab('chat')
         else setPhoneTab(phoneTabs.current.get(id) ?? null)
-        setConversationId(id)
-        if (stateRef.current) restoreView(id, stateRef.current, conversationsRef.current)
+        setWorkspaceId(id)
+        workspaceRef.current = id
+        const view = stateRef.current
+          ? restoreView(id, stateRef.current, workspacesRef.current)
+          : readView(workspacesRef.current.find((w) => w.workspace_id === id)?.view)
+        const chat = conversationToShow(conversationsRef.current, id, wanted ?? view.conversation)
+        if (chat) selectConversation(chat)
+        else {
+          // A workspace with no conversation left in it is given one to begin in.
+          setConversationId(null)
+          void api.createConversation(id).then(
+            async (made) => {
+              await refreshConversations()
+              if (workspaceRef.current === id) selectConversation(made.conversation_id)
+            },
+            () => undefined,
+          )
+        }
       }
-      setUnread((current) => {
-        if (!current.has(id)) return current
-        const next = new Set(current)
-        next.delete(id)
-        return next
-      })
-      if (address !== 'keep' && sessionInAddress(window.location.pathname) !== id) {
-        // Each session has an address, so one can be kept in a window of its own.
+      if (address !== 'keep' && workspaceInAddress(window.location.pathname) !== id) {
+        // Each workspace has an address, so one can be kept in a window of its own.
         if (address === 'replace') window.history.replaceState(null, '', addressOf(id))
         else window.history.pushState(null, '', addressOf(id))
       }
-      // Going to a session that was put away brings it back to the row.
-      if (conversationsRef.current.find((c) => c.conversation_id === id)?.closed) {
-        void api.setClosed(id, false).then(
-          () => refreshConversations(),
+      // Going to a workspace that was put away brings it back among the others.
+      if (workspacesRef.current.find((w) => w.workspace_id === id)?.closed) {
+        void api.setWorkspaceClosed(id, false).then(
+          () => refreshWorkspaces(),
           () => undefined,
         )
       }
     },
-    [flushView, restoreView, refreshConversations],
+    [flushView, restoreView, selectConversation, refreshConversations, refreshWorkspaces],
   )
 
-  useEffect(() => {
-    if (conversationId && state) rememberConversation(state.project.root, conversationId)
-  }, [conversationId, state?.project.root])
+  /** Back to the page of workspaces. The one left is as it was, to come back to. */
+  const goHome = useCallback(
+    (address: 'push' | 'keep' = 'push'): void => {
+      const leaving = workspaceRef.current
+      flushView()
+      if (leaving) phoneTabs.current.set(leaving, phoneTabRef.current)
+      restoredFor.current = null
+      setWorkspaceId(null)
+      workspaceRef.current = null
+      setConversationId(null)
+      setLibrary(false)
+      setPeeks([])
+      if (address === 'push' && window.location.pathname !== HOME_ADDRESS) {
+        window.history.pushState(null, '', HOME_ADDRESS)
+      }
+      // What happened in the workspaces while one was on screen is on their cards.
+      void refreshWorkspaces()
+    },
+    [flushView, refreshWorkspaces],
+  )
 
   useEffect(() => {
     let source: EventStream | null = null
@@ -723,22 +778,44 @@ export function App() {
       const next = await refreshState()
       if (!next) return
 
-      // Back to the conversation that was open; failing that, the most recent.
       setConversations(next.conversations)
-      const chats = next.conversations.filter((c) => c.kind === 'chat')
-      const remembered = rememberedConversation(next.project.root)
-      // The session the address names; failing that the one last open here,
-      // then the most recent.
-      const addressed = sessionInAddress(window.location.pathname)
-      const opening =
-        chats.find((c) => c.conversation_id === addressed)?.conversation_id ??
-        next.conversations.find((c) => c.conversation_id === remembered)?.conversation_id ??
-        chats[0]?.conversation_id ??
-        (await api.createConversation()).conversation_id
       conversationsRef.current = next.conversations
+      let known = next.workspaces ?? []
+      setWorkspaces(known)
+      workspacesRef.current = known
       stateRef.current = next
-      selectConversation(opening, 'replace')
-      if (chats.length === 0) void refreshConversations()
+      // The workspace the address names. An address from before there were
+      // workspaces names a conversation: it leads to the workspace that is in.
+      const addressed = workspaceInAddress(window.location.pathname)
+      const old = sessionInAddress(window.location.pathname)
+      const viaOld = old
+        ? next.conversations.find((c) => c.conversation_id === old && c.kind === 'chat')
+        : undefined
+      const opening =
+        known.find((w) => w.workspace_id === addressed)?.workspace_id ??
+        known.find((w) => w.workspace_id === viaOld?.workspace_id)?.workspace_id ??
+        null
+      if (opening) {
+        openWorkspace(opening, 'replace', viaOld?.conversation_id ?? null)
+      } else if (known.length === 0) {
+        // A project nobody has worked in yet: there is nothing to list, so
+        // the first workspace is made, and the window is in it.
+        try {
+          const made = await api.createWorkspace()
+          known = [made.workspace]
+          setWorkspaces(known)
+          workspacesRef.current = known
+          conversationsRef.current = [...next.conversations, made.conversation]
+          setConversations(conversationsRef.current)
+          openWorkspace(made.workspace.workspace_id, 'replace')
+        } catch {
+          /* the page of workspaces says there is none, and has the way to make one */
+        }
+      } else if (window.location.pathname !== HOME_ADDRESS) {
+        // An address that names nothing any more: the page of workspaces.
+        window.history.replaceState(null, '', HOME_ADDRESS)
+      }
+      setStarted(true)
       void api.changes().then((payload) => setChanges(payload.changes))
       void refreshSync()
 
@@ -789,6 +866,7 @@ export function App() {
           if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current)
           refreshTimer.current = window.setTimeout(() => void refreshConversations(), 150)
         }
+        if (event.type === 'workspace_updated') void refreshWorkspaces()
         const finished = event.conversation_id
         if (event.type === 'done' && finished && finished !== conversationRef.current) {
           setUnread((current) => new Set(current).add(finished))
@@ -805,7 +883,7 @@ export function App() {
       if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current)
       source?.close()
     }
-  }, [refreshState, refreshConversations, refreshSync])
+  }, [refreshState, refreshConversations, refreshWorkspaces, refreshSync, openWorkspace])
 
   // What is waiting to be saved changes as the user types; ask now and then.
   useEffect(() => {
@@ -979,48 +1057,20 @@ export function App() {
   }, [fileTick])
 
   /**
-   * A new session. One in which nothing has been asked or opened is as good
-   * as a new one: go there instead of leaving a trail of them. `besides` is a
-   * session not to end up in — the one being closed.
+   * A new conversation in the workspace on screen. One in which nothing has
+   * been asked is as good as a new one: go there instead of leaving a trail
+   * of them.
    */
-  const newConversation = useCallback(
-    async (besides: string | null = null): Promise<void> => {
-      const untouched = (conversation: ConversationSummary): boolean => {
-        const id = conversation.conversation_id
-        if (conversation.kind !== 'chat' || id === besides) return false
-        // What this window has done in it since counts, whatever the server has heard.
-        const mine = viewsRef.current.get(id)
-        return isUntouched(mine ? { ...conversation, view: mine } : conversation)
-      }
-      const known = conversationsRef.current
-      const here = known.find((c) => c.conversation_id === conversationRef.current)
-      const blank = (here && untouched(here) ? here : undefined) ?? known.find(untouched)
-      const id = blank?.conversation_id ?? (await api.createConversation()).conversation_id
-      await refreshConversations()
-      selectConversation(id)
-    },
-    [refreshConversations, selectConversation],
-  )
-
-  /** Put a session away. Nothing is deleted; the chat's list brings it back. */
-  const closeSession = useCallback(
-    async (id: string): Promise<void> => {
-      if (id === conversationRef.current) {
-        // Somewhere to be instead: the session beside it, or a new one.
-        const row = openSessions(conversationsRef.current, id)
-        const at = row.findIndex((c) => c.conversation_id === id)
-        const beside = row[at + 1] ?? row[at - 1]
-        if (beside) selectConversation(beside.conversation_id)
-        else await newConversation(id)
-      }
-      try {
-        await api.setClosed(id, true)
-      } finally {
-        await refreshConversations()
-      }
-    },
-    [selectConversation, newConversation, refreshConversations],
-  )
+  const newConversation = useCallback(async (): Promise<void> => {
+    const workspace = workspaceRef.current
+    if (!workspace) return
+    const blank = conversationsOf(conversationsRef.current, workspace).find(
+      (conversation) => conversation.turn_count === 0,
+    )
+    const id = blank?.conversation_id ?? (await api.createConversation(workspace)).conversation_id
+    await refreshConversations()
+    if (workspaceRef.current === workspace) selectConversation(id)
+  }, [refreshConversations, selectConversation])
 
   const renameConversation = useCallback(
     async (id: string, title: string): Promise<void> => {
@@ -1034,16 +1084,69 @@ export function App() {
     async (id: string): Promise<void> => {
       await api.deleteConversation(id)
       const left = await refreshConversations()
-      if (id !== conversationRef.current) return
-      viewsRef.current.delete(id)
+      const workspace = workspaceRef.current
+      if (id !== conversationRef.current || !workspace) return
+      // Somewhere to be instead: another of the workspace's, or a new one.
       const next =
-        openSessions(left, null)[0]?.conversation_id ??
-        left.find((c) => c.kind === 'chat')?.conversation_id ??
-        (await api.createConversation()).conversation_id
+        conversationToShow(left, workspace, null) ??
+        (await api.createConversation(workspace)).conversation_id
       if (!left.some((c) => c.conversation_id === next)) await refreshConversations()
-      selectConversation(next)
+      if (workspaceRef.current === workspace) selectConversation(next)
     },
     [refreshConversations, selectConversation],
+  )
+
+  /** Bring a conversation over from another workspace, or from none: it is this one's now. */
+  const importConversation = useCallback(
+    async (id: string): Promise<void> => {
+      const workspace = workspaceRef.current
+      if (!workspace) return
+      await api.moveConversation(id, workspace)
+      await refreshConversations()
+      if (workspaceRef.current === workspace) selectConversation(id)
+    },
+    [refreshConversations, selectConversation],
+  )
+
+  /** A new workspace, and the window in it. */
+  const newWorkspace = useCallback(async (): Promise<void> => {
+    const made = await api.createWorkspace()
+    conversationsRef.current = [...conversationsRef.current, made.conversation]
+    setConversations(conversationsRef.current)
+    workspacesRef.current = [made.workspace, ...workspacesRef.current]
+    setWorkspaces(workspacesRef.current)
+    openWorkspace(made.workspace.workspace_id)
+  }, [openWorkspace])
+
+  const renameWorkspace = useCallback(
+    async (id: string, title: string): Promise<void> => {
+      await api.renameWorkspace(id, title)
+      await refreshWorkspaces()
+    },
+    [refreshWorkspaces],
+  )
+
+  /** Put a workspace away, or bring it back. Nothing of it is deleted. */
+  const putAwayWorkspace = useCallback(
+    async (id: string, away: boolean): Promise<void> => {
+      try {
+        await api.setWorkspaceClosed(id, away)
+      } finally {
+        await refreshWorkspaces()
+      }
+    },
+    [refreshWorkspaces],
+  )
+
+  /** Forget a workspace. Its conversations are kept, in no workspace. */
+  const deleteWorkspace = useCallback(
+    async (id: string): Promise<void> => {
+      await api.deleteWorkspace(id)
+      viewsRef.current.delete(id)
+      await Promise.all([refreshWorkspaces(), refreshConversations()])
+      if (id === workspaceRef.current) goHome()
+    },
+    [refreshWorkspaces, refreshConversations, goHome],
   )
 
   // ------------------------------------------------------------- actions
@@ -1532,25 +1635,37 @@ export function App() {
       documentId: openDocument?.document_id ?? null,
       page: openDocument ? pdfPage : null,
       attached: context.document_ids ?? [],
-      library,
+      // Where something is opened from is not kept: see `restoreView`.
+      library: false,
       texts: openTexts,
       papers: openPapers,
+      tags: selectedTags,
+      conversation: conversationId,
     }),
-    [target, openDocument?.document_id, pdfPage, context.document_ids, library, openTexts, openPapers],
+    [
+      target,
+      openDocument?.document_id,
+      pdfPage,
+      context.document_ids,
+      openTexts,
+      openPapers,
+      selectedTags,
+      conversationId,
+    ],
   )
 
   // What is put on show is open from then on, until it is closed.
   useEffect(() => {
     if (target.kind !== 'empty') setOpenTexts((open) => opened(open, target, targetKey))
-  }, [docKey, conversationId])
+  }, [docKey, workspaceId])
   const paperOnShow = openDocument?.document_id ?? null
   useEffect(() => {
     if (paperOnShow) setOpenPapers((open) => opened(open, paperOnShow, (id) => id))
-  }, [paperOnShow, conversationId])
+  }, [paperOnShow, workspaceId])
   const viewJson = JSON.stringify(view)
   useEffect(() => {
-    const id = conversationId
-    // Nothing to keep until the session's own view is the one on screen.
+    const id = workspaceId
+    // Nothing to keep until the workspace's own view is the one on screen.
     if (!id || restoredFor.current !== id) return
     viewsRef.current.set(id, view)
     const pending = pendingView.current
@@ -1559,7 +1674,7 @@ export function App() {
     if (savedViews.current.get(id) === viewJson) return
     // Told a moment after it settles: a page turned is not worth a request each.
     pendingView.current = { id, view, json: viewJson, timer: window.setTimeout(flushView, 700) }
-  }, [conversationId, viewJson, flushView])
+  }, [workspaceId, viewJson, flushView])
 
   // A window put away or closed is told about at once.
   useEffect(() => {
@@ -1574,25 +1689,32 @@ export function App() {
     }
   }, [flushView])
 
-  // Back and forward go between the sessions that were on screen.
+  // Back and forward go between the workspaces that were on screen, and the
+  // page that lists them.
   useEffect(() => {
     const onPop = (): void => {
-      const id = sessionInAddress(window.location.pathname)
-      if (!id || id === conversationRef.current) return
-      if (conversationsRef.current.some((c) => c.conversation_id === id && c.kind === 'chat')) {
-        selectConversation(id, 'keep')
-      }
+      const id = workspaceInAddress(window.location.pathname)
+      if (id === workspaceRef.current) return
+      if (id && workspacesRef.current.some((w) => w.workspace_id === id)) openWorkspace(id, 'keep')
+      else goHome('keep')
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [selectConversation])
+  }, [openWorkspace, goHome])
 
-  // A window is named for its session, to tell several of them apart.
+  // The conversation on show, and the workspace it is had in.
   const onScreen = conversations.find((c) => c.conversation_id === conversationId)
-  const sessionTitle = onScreen && !onScreen.untitled ? onScreen.title : null
+  const workspaceOnScreen = workspaces.find((w) => w.workspace_id === workspaceId) ?? null
+  // A window is named for its workspace, to tell several of them apart.
+  const windowTitle = workspaceOnScreen
+    ? workspaceOnScreen.title ||
+      (conversationsOf(conversations, workspaceOnScreen.workspace_id).find((c) => !c.untitled)
+        ?.title ??
+        null)
+    : null
   useEffect(() => {
-    document.title = sessionTitle ? `${sessionTitle} — Litmark` : 'Litmark'
-  }, [sessionTitle])
+    document.title = windowTitle ? `${windowTitle} — Litmark` : 'Litmark'
+  }, [windowTitle])
 
   useEffect(() => {
     if (!openDocument) setOutline([])
@@ -1711,7 +1833,7 @@ export function App() {
   const peek = focus ? (peeks[peeks.length - 1] ?? null) : null
   // In Duo, beside what is open: which of the panes there are, and which two
   // of them are seated. Over the library there is the library and the chat.
-  const underLibrary = library || (target.kind === 'empty' && openDocument === null)
+  const underLibrary = library
   const present: readonly Seat[] = [
     ...(target.kind !== 'empty' ? (['text'] as const) : []),
     ...(openDocument !== null ? (['paper'] as const) : []),
@@ -1742,7 +1864,7 @@ export function App() {
     if (phone) return
     setOpenList(null)
     setAboutFor(null)
-  }, [phone, library, conversationId, textOpen, paperOpen])
+  }, [phone, library, workspaceId, textOpen, paperOpen])
   // The panel of the session laid over the panes is put away by a press
   // anywhere outside it — which still does what it was pressed for — and by
   // Escape; and it goes with what it was over.
@@ -1767,7 +1889,7 @@ export function App() {
   }, [drawer])
   useEffect(() => {
     setDrawer(false)
-  }, [duoOn, library, conversationId])
+  }, [duoOn, library, workspaceId])
   // A window widened past a phone, but not to where the text and the paper
   // go side by side, shows one of the two: the one that was on show here.
   useEffect(() => {
@@ -1789,7 +1911,7 @@ export function App() {
   // session, or the end of focus, leaves nothing for it to be over.
   useEffect(() => {
     setPeeks([])
-  }, [conversationId, focus])
+  }, [workspaceId, focus])
   // The passage a peek was come to by, marked in the paper peeked at.
   const peekMarks = useMemo<PdfMark[]>(() => {
     const reference = peek?.kind === 'paper' ? peek.reference : null
@@ -1833,30 +1955,78 @@ export function App() {
   const papers = papersOf(state.documents)
 
   // A session nothing has been asked in yet goes by what is open in it.
-  const sessionLabel = (conversation: ConversationSummary): string => {
-    if (!conversation.untitled) return conversation.title
-    const id = conversation.conversation_id
-    const seen =
-      id === conversationId ? view : (viewsRef.current.get(id) ?? readView(conversation.view))
+  /** What a workspace had on screen, as this window knows it. */
+  const seenIn = (workspace: WorkspaceSummary): SessionView =>
+    workspace.workspace_id === workspaceId
+      ? view
+      : (viewsRef.current.get(workspace.workspace_id) ?? readView(workspace.view))
+
+  /**
+   * What a workspace goes by: the name it was given; failing one, what was
+   * first asked in it; failing that, what is open in it.
+   */
+  const workspaceLabel = (workspace: WorkspaceSummary): string => {
+    if (workspace.title) return workspace.title
+    const own = conversationsOf(conversations, workspace.workspace_id)
+    const asked = [...own]
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .find((conversation) => !conversation.untitled)
+    if (asked) return asked.title
+    const seen = seenIn(workspace)
     if (seen.target.kind === 'note') {
-      return notesById.get(seen.target.noteId)?.title ?? 'New session'
+      return notesById.get(seen.target.noteId)?.title ?? 'New workspace'
     }
     if (seen.target.kind === 'skill') return 'Summarizing skill'
     const paperId = seen.target.kind === 'summary' ? seen.target.documentId : seen.documentId
-    return nameOf(state.documents.find((d) => d.document_id === paperId)) ?? 'New session'
+    return nameOf(state.documents.find((d) => d.document_id === paperId)) ?? 'New workspace'
   }
 
-  /** What a session holds besides its conversation: the text and the paper open in it. */
-  const heldBy = (conversation: ConversationSummary) => {
-    const id = conversation.conversation_id
-    const seen =
-      id === conversationId ? view : (viewsRef.current.get(id) ?? readView(conversation.view))
-    return heldIn(seen, {
+  /** What a workspace holds besides its conversations: the text and the paper open in it. */
+  const heldBy = (workspace: WorkspaceSummary) =>
+    heldIn(seenIn(workspace), {
       note: (noteId) => notesById.get(noteId)?.title ?? null,
       paper: (documentId) =>
         nameOf(state.documents.find((d) => d.document_id === documentId)) ?? null,
     })
+
+  /** What its card says of a workspace. */
+  const factsOf = (workspace: WorkspaceSummary): WorkspaceFacts => {
+    const own = conversationsOf(conversations, workspace.workspace_id)
+    const working = own.some((conversation) => conversation.status !== 'idle')
+    const answered = own.filter(
+      (conversation) =>
+        unread.has(conversation.conversation_id) || waiting.has(conversation.conversation_id),
+    )
+    return {
+      label: workspaceLabel(workspace),
+      chats: own.length,
+      sign: working
+        ? 'working'
+        : answered.length === 0
+          ? null
+          : answered.some((conversation) => conversation.last_run_status === 'failed')
+            ? 'failed'
+            : 'answered',
+      // Worked in — its view kept — or answered in, whichever is the later.
+      usedAt: [workspace.updated_at, ...own.map((conversation) => conversation.updated_at)].sort().pop()!,
+    }
   }
+
+  // The conversations of the workspace on screen, with the background one,
+  // and those had elsewhere, under where that is: to bring one over.
+  const chatsHere = conversations.filter(
+    (conversation) =>
+      conversation.kind !== 'chat' || (conversation.workspace_id ?? null) === workspaceId,
+  )
+  const chatsElsewhere = [
+    ...workspaces
+      .filter((workspace) => workspace.workspace_id !== workspaceId)
+      .map((workspace) => ({
+        label: workspaceLabel(workspace),
+        conversations: conversationsOf(conversations, workspace.workspace_id),
+      })),
+    { label: 'In no workspace', conversations: conversationsOf(conversations, null) },
+  ]
 
   const paperOf = (documentId: string): DocumentRecord | undefined =>
     state.documents.find((document) => document.document_id === documentId)
@@ -1874,16 +2044,12 @@ export function App() {
           : 'Nothing open'
   const currentTitle = titleOf(target)
 
-  // The sessions that are open: the row of tabs on a wide window, and on a
-  // phone the ones listed first under the session's name.
-  const sessionsOpen = openSessions(conversations, conversationId)
-
   // What is open in the session, less what has since left the project.
   const textsOpen = openTexts.filter((text) => stillThere(state, text))
   const papersOpen = openPapers.filter((id) => state.documents.some((d) => d.document_id === id))
   /** The page a paper was last left on in this session, to go back to it there. */
   const lastPageOf = (documentId: string): number => {
-    const been = conversationId ? (trails.current.get(conversationId)?.paper ?? []) : []
+    const been = workspaceId ? (trails.current.get(workspaceId)?.paper ?? []) : []
     return [...been].reverse().find((place) => place.documentId === documentId)?.page ?? 1
   }
   /** Close a text that is open: if it is the one on show, the one beside it takes its place. */
@@ -1911,7 +2077,7 @@ export function App() {
 
   // Where a step back would go, in the text and in the paper: the last place
   // on each trail that is still there and is not where the reader already is.
-  const trail = conversationId ? trails.current.get(conversationId) : undefined
+  const trail = workspaceId ? trails.current.get(workspaceId) : undefined
   const textBefore = [...(trail?.text ?? [])]
     .reverse()
     .find((place) => keyOf(place.target) !== docKey && stillThere(state, place.target))
@@ -1927,10 +2093,12 @@ export function App() {
       ? nameOf(state.documents.find((d) => d.document_id === paperBefore.documentId))
       : null
 
-  // The library shows when it is asked for, and when nothing at all is open.
-  const inLibrary = phone
-    ? pane === 'library'
-    : library || (target.kind === 'empty' && openDocument === null)
+  // Where something is opened from shows when it is asked for, and only then:
+  // it is put away again with nothing opened, whatever is behind it.
+  const inLibrary = phone ? pane === 'library' : library
+  // Nothing open at all, in a wide window: the pane says so, and has the way
+  // to open something.
+  const nothingOpen = target.kind === 'empty' && openDocument === null
   // On a phone the panes are all there, whichever is on show: each keeps its
   // place — where it was scrolled to, the page and its zoom, what was half
   // typed — because it is hidden, not taken away.
@@ -2073,7 +2241,9 @@ export function App() {
   const chatView = () => (
     <Chat
       bare={phone}
-      conversations={conversations}
+      conversations={chatsHere}
+      elsewhere={chatsElsewhere}
+      onImport={importConversation}
       currentId={conversationId}
       unread={unread}
       stream={stream}
@@ -2201,6 +2371,82 @@ export function App() {
     </SessionPanel>
   )
 
+  const needsLooking =
+    sync !== null &&
+    (sync.git.state === 'conflict' ||
+      sync.git.state === 'error' ||
+      Boolean(sync.storage.error) ||
+      Boolean(sync.storage.problem))
+
+  // No workspace on screen: the page that lists them. It is where a window
+  // starts, and where the way home from a workspace leads.
+  if (workspaceId === null) {
+    return (
+      <div class="shell at-home">
+        <header class="topbar home-top">
+          <Brand />
+          <span class="spacer" />
+          {!connected && <span class="badge warn">Reconnecting…</span>}
+          {!widths.phone && syncStatus}
+          {!widths.phone && agentBadge}
+          {!widths.phone && signOut}
+          <Version connected={connected} />
+        </header>
+        {insertNotice !== null && (
+          <div class="banner" role="status">
+            <span>{insertNotice}</span>
+            <button type="button" class="ghost" onClick={() => setInsertNotice(null)}>
+              ✕
+            </button>
+          </div>
+        )}
+        {started ? (
+          <Home
+            project={state.project}
+            workspaces={workspaces}
+            facts={factsOf}
+            holds={(workspace) => <SessionHolds held={heldBy(workspace)} />}
+            onOpen={(id) => openWorkspace(id)}
+            onNew={() => {
+              newWorkspace().catch((error: unknown) => {
+                setInsertNotice(error instanceof Error ? error.message : String(error))
+              })
+            }}
+            onRename={renameWorkspace}
+            onPutAway={(id, away) => void putAwayWorkspace(id, away)}
+            onDelete={deleteWorkspace}
+            // What is about the project and this window, where the bar has no room for it.
+            foot={
+              widths.phone ? (
+                <>
+                  {syncStatus}
+                  {agentBadge}
+                  {signOut}
+                </>
+              ) : undefined
+            }
+          />
+        ) : (
+          <main class="fatal">
+            <p>Opening the project…</p>
+          </main>
+        )}
+      </div>
+    )
+  }
+
+  const workspaceTitle = workspaceOnScreen ? workspaceLabel(workspaceOnScreen) : 'Workspace'
+  // The way home and the name of the workspace: all the workspace asks of the bar.
+  const whereThisIs = (
+    <>
+      <HomeButton project={state.project.name} onPress={() => goHome()} />
+      <WorkspaceName
+        label={workspaceTitle}
+        onRename={(title) => renameWorkspace(workspaceId, title)}
+      />
+    </>
+  )
+
   return (
     <div
       class={[
@@ -2218,45 +2464,19 @@ export function App() {
     >
       {phone ? (
         <PhoneTop
-          session={
-            // The row of sessions, folded: the one on screen, and a menu of the
-            // rest, each with what it holds.
-            <ConversationMenu
-              conversations={conversations}
-              currentId={conversationId}
-              unread={unread}
-              onSelect={(id) => selectConversation(id)}
-              onNew={() => void newConversation()}
-              onRename={renameConversation}
-              onDelete={deleteConversation}
-              labelFor={sessionLabel}
-              sessions
-              holds={(conversation) => <SessionHolds held={heldBy(conversation)} />}
-              project={state.project}
-              row={sessionsOpen}
-              onPutAway={(id) => void closeSession(id)}
-              lead={
-                <SessionsLead
-                  count={sessionsOpen.length}
-                  needsLooking={
-                    sync !== null &&
-                    (sync.git.state === 'conflict' ||
-                      sync.git.state === 'error' ||
-                      Boolean(sync.storage.error) ||
-                      Boolean(sync.storage.problem))
-                  }
-                />
-              }
-              // What is about the project and this window, not about a session.
-              foot={
-                <>
-                  {syncStatus}
-                  {agentBadge}
-                  {signOut}
-                  <Version connected={connected} />
-                </>
-              }
-            />
+          home={
+            <>
+              {whereThisIs}
+              {needsLooking && (
+                <span
+                  class="badge warn"
+                  title="Saving or syncing needs looking at: see the page of workspaces"
+                  aria-label="Saving or syncing needs looking at"
+                >
+                  !
+                </span>
+              )}
+            </>
           }
           reconnecting={!connected}
           // Kept there for as long as the page is: it is what notices that the
@@ -2266,31 +2486,21 @@ export function App() {
         />
       ) : (
       <header class="topbar">
-        <h1 title={state.project.root}>{state.project.name}</h1>
+        {whereThisIs}
         <button
           type="button"
-          class={inLibrary ? 'ghost active' : 'ghost'}
+          class={inLibrary ? 'ghost active open-button' : 'ghost open-button'}
           data-action="library"
           aria-pressed={inLibrary}
           title={
             inLibrary
-              ? 'Every paper and note — click again to go back to what was open'
-              : 'Every paper and note'
+              ? 'Back to what was open, with nothing opened (Esc)'
+              : 'Open a paper or a note: every one in the project'
           }
           onClick={() => setLibrary(!inLibrary)}
         >
-          Library
+          Open
         </button>
-        <Sessions
-          conversations={conversations}
-          currentId={conversationId}
-          unread={unread}
-          labelFor={sessionLabel}
-          onSelect={(id) => selectConversation(id)}
-          onNew={() => void newConversation()}
-          onClose={(id) => void closeSession(id)}
-          onRename={renameConversation}
-        />
         <span class="spacer" />
         {seats && (
           <SeatTabs
@@ -2386,6 +2596,11 @@ export function App() {
 
         {inLibrary && (
           <Library
+            onCancel={() => {
+              setLibrary(false)
+              // On a phone there is then a pane to be in, if an empty one.
+              if (phone && phoneTabRef.current === null && nothingOpen) setPhoneTab('text')
+            }}
             show={phone ? (libraryKind ?? undefined) : undefined}
             onFilters={phone ? () => setAboutFor('library') : undefined}
             documents={state.documents}
@@ -2407,6 +2622,26 @@ export function App() {
           />
         )}
 
+        {!phone && !inLibrary && nothingOpen && (
+          <main class="main empty-main">
+            <div class="empty-pane" data-empty="workspace">
+              <p>Nothing open in this workspace</p>
+              <div class="empty-pane-actions">
+                <button
+                  type="button"
+                  class="primary"
+                  data-action="open-from-library"
+                  onClick={() => setLibrary(true)}
+                >
+                  Open a paper or a note
+                </button>
+                <button type="button" data-action="new-note" onClick={() => void createNote()}>
+                  New note
+                </button>
+              </div>
+            </div>
+          </main>
+        )}
         {stripFor('text')}
         {(textKept || phone) && (
           <main
@@ -2737,7 +2972,7 @@ export function App() {
           kind={peek.kind}
           title={
             peek.kind === 'chat'
-              ? (sessionTitle ?? 'Chat')
+              ? (onScreen && !onScreen.untitled ? onScreen.title : 'Chat')
               : peek.kind === 'text'
                 ? titleOf(peek.target)
                 : `${nameOf(peekPaper) ?? peekPaper?.display_title ?? 'A paper'} — p. ${peek.page}`

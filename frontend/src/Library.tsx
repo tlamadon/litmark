@@ -45,6 +45,11 @@ export interface LibraryProps {
    * holds them is not beside the library: given, a button for it.
    */
   onFilters?: () => void
+  /**
+   * Back to what was open, with nothing opened: this is somewhere to pick
+   * from, not somewhere to be. Left out where nothing is behind it.
+   */
+  onCancel?: () => void
 }
 
 type Order = 'added' | 'author' | 'year' | 'title'
@@ -134,6 +139,19 @@ export function Library(props: LibraryProps) {
   // What is typed narrows the cards at once; the text of the papers and the
   // notes is searched a moment later, once the typing has paused.
   const asked = useRef(0)
+  const cancel = useRef(props.onCancel)
+  cancel.current = props.onCancel
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || !cancel.current) return
+      const at = event.target as HTMLElement | null
+      // A field being typed in gives up its own business first.
+      if (at && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) return
+      cancel.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   useEffect(() => {
     const text = query.trim()
     if (text.length < 2) {
@@ -195,6 +213,20 @@ export function Library(props: LibraryProps) {
         if (files.length > 0) importFiles(files)
       }}
     >
+      <div class="open-head">
+        <h2>Open a paper or a note</h2>
+        {props.onCancel && (
+          <button
+            type="button"
+            class="ghost open-cancel"
+            data-action="cancel-open"
+            title="Back to what was open, with nothing opened (Esc)"
+            onClick={props.onCancel}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
       <div class="library-tools">
         <input
           type="search"

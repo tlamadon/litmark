@@ -166,116 +166,6 @@ select {
   margin: 0;
 }
 
-/* Sessions: the conversations under way, each a tab with its own view. */
-.sessions {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-left: 0.4rem;
-  margin-left: 0.2rem;
-  border-left: 1px solid var(--rule);
-}
-
-.sessions::-webkit-scrollbar {
-  display: none;
-}
-
-.session {
-  display: flex;
-  align-items: center;
-  flex: 0 1 13rem;
-  min-width: 5.5rem;
-  border: 1px solid transparent;
-  border-radius: 6px;
-}
-
-.session:hover {
-  border-color: var(--rule);
-}
-
-.session.on {
-  background: var(--accent-soft);
-  border-color: var(--rule);
-}
-
-.session a {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex: 1;
-  min-width: 0;
-  padding: 0.25rem 0.1rem 0.25rem 0.5rem;
-  color: inherit;
-  text-decoration: none;
-  font-size: 0.88rem;
-}
-
-.session .session-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session .dot {
-  flex: none;
-}
-
-/* A tab's name, up to be typed over. */
-.session .session-name {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  margin: 0.12rem 0.15rem;
-  padding: 0.1rem 0.35rem;
-  font: inherit;
-  font-size: 0.88rem;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-}
-
-.session .session-name[aria-invalid='true'] {
-  border-color: var(--danger);
-}
-
-.session-close,
-.session-new {
-  flex: none;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  border-radius: 5px;
-  line-height: 1.2;
-}
-
-.session-close {
-  padding: 0 0.3rem;
-  margin-right: 0.15rem;
-  opacity: 0;
-}
-
-.session:hover .session-close,
-.session.on .session-close,
-.session-close:focus-visible {
-  opacity: 1;
-}
-
-.session-close:hover,
-.session-new:hover {
-  color: var(--ink);
-  background: var(--rule);
-}
-
-.session-new {
-  padding: 0.1rem 0.45rem;
-  font-size: 1.05rem;
-}
-
 .topbar .sign-out {
   font-size: 0.86rem;
   color: var(--muted-strong);
@@ -1309,7 +1199,7 @@ select {
    something appearing on hover for a menu: the first tap only hovers, and the
    tab or card under it needs a second to open. */
 @media (hover: none) {
-  .session-close,
+  
   .card-remove {
     opacity: 1;
   }
@@ -4220,84 +4110,6 @@ button.turn-selection:hover {
   background: none;
 }
 
-.shell.phone .topbar .conv-wrap {
-  flex: 1 1 0;
-}
-
-.shell.phone .topbar .conv-button {
-  height: 3rem;
-  border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
-  background: var(--panel);
-  box-shadow:
-    0 4px 16px rgba(20, 16, 10, 0.1),
-    0 1px 2px rgba(20, 16, 10, 0.08);
-  -webkit-tap-highlight-color: transparent;
-}
-
-.shell.phone .topbar .conv-button {
-  min-height: 0;
-  gap: 0.6rem;
-  padding: 0 0.95rem 0 0.85rem;
-  border-radius: 999px;
-  font-size: 1rem;
-}
-
-.shell.phone .topbar .sessions-lead {
-  flex: none;
-  margin-right: 0.2rem;
-  color: var(--muted-strong);
-}
-
-.shell.phone .topbar .conv-button.on .sessions-lead {
-  color: var(--accent);
-}
-
-.shell.phone .topbar .conv-button.on .phone-tab-count {
-  background: var(--accent);
-  color: var(--panel);
-}
-
-/* The name takes the room, and the mark that it opens is at the far end. */
-.shell.phone .topbar .conv-label {
-  flex: 1 1 auto;
-}
-
-.shell.phone .topbar .conv-caret {
-  transition: transform 0.18s ease;
-}
-
-.shell.phone .topbar .conv-button.on .conv-caret {
-  transform: rotate(180deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shell.phone .topbar .conv-caret {
-    transition: none;
-  }
-}
-
-/* Something at the foot of the list wants looking at. */
-.sessions-attention {
-  position: absolute;
-  right: -0.3rem;
-  bottom: -0.15rem;
-  width: 0.45rem;
-  height: 0.45rem;
-}
-
-/* The list of sessions, let down from the capsule. */
-.shell.phone .topbar .conv-menu {
-  z-index: 60;
-  top: calc(100% - 0.1rem);
-  max-height: min(74vh, 36rem);
-  padding: 0.5rem 0.4rem 0.4rem;
-  border-radius: 18px;
-  box-shadow: 0 10px 34px rgba(20, 16, 10, 0.22);
-  overscroll-behavior: contain;
-  transform-origin: top center;
-  animation: list-down 0.16s ease-out;
-}
-
 @keyframes list-down {
   from {
     transform: translateY(-0.5rem) scaleY(0.96);
@@ -4305,53 +4117,8 @@ button.turn-selection:hover {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .shell.phone .topbar .conv-menu {
-    animation: none;
-  }
-}
-
-.shell.phone .topbar .menu-item {
-  padding-top: 0.55rem;
-  padding-bottom: 0.55rem;
-}
-
-/* A session that is open: the way to it, and beside it the way to put it away. */
-.menu-row {
-  display: flex;
-  align-items: stretch;
-  border-radius: 7px;
-}
-
-.menu-row .menu-item {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.menu-put-away {
-  flex: none;
-  width: 2.75rem;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted-strong);
-  font-size: 1.2rem;
-  line-height: 1;
-}
-
 .shell.phone .topbar .badge {
   flex: none;
-}
-
-/* The project the sessions belong to, at the head of their menu. */
-.menu-project {
-  padding: 0.3rem 0.5rem 0.2rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--muted-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* What a session holds, under its name: the text and the paper open in it. */
@@ -4403,12 +4170,6 @@ button.turn-selection:hover {
   min-height: 2rem;
   padding: 0.1rem 0.6rem;
   font-size: 0.82rem;
-}
-
-/* What is about the project and this window, at the foot of the list. */
-.conv-menu .menu-foot {
-  margin-top: 0.4rem;
-  padding: 0.6rem 0.5rem 0.3rem;
 }
 
 /* The line at the top of a pane: what is in it, said the same way in every
@@ -5164,7 +4925,7 @@ button.turn-selection:hover {
 
 /* The request is typed at the top of the window: the keyboard has the bottom. */
 .ask-box.docked {
-  top: calc(4.1rem + env(safe-area-inset-top, 0px));
+  top: calc(3.1rem + env(safe-area-inset-top, 0px));
   left: 8px;
   right: 8px;
 }
@@ -5274,17 +5035,6 @@ button.turn-selection:hover {
    over each other; the list of sessions is let down in the middle, under it. */
 .shell.phone .topbar {
   justify-content: center;
-}
-
-.shell.phone .topbar .conv-wrap {
-  max-width: 24rem;
-}
-
-.shell.phone .topbar .conv-menu {
-  left: 0;
-  right: 0;
-  width: min(calc(100% - 1.2rem), 28rem);
-  margin: 0 auto;
 }
 
 .sheet {
@@ -5599,4 +5349,328 @@ button.import.filters.on {
   .peek-prose {
     padding: 0.9rem 1rem 1.6rem;
   }
+}
+
+/* ------------------------------------------------------------- workspaces */
+
+/* A workspace asks little of the bar while it is worked in: the way home,
+   and its name. */
+.home-button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  color: var(--muted-strong);
+  text-decoration: none;
+}
+
+.home-button:hover {
+  color: var(--ink);
+}
+
+.ws-name {
+  /* It has what room the bar has, and is cut short only where there is none. */
+  flex: 0 1 auto;
+  min-width: 3ch;
+  padding: 0.2rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font-size: 0.98rem;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.ws-name:hover {
+  border-color: var(--rule);
+}
+
+.ws-name.renaming {
+  display: flex;
+  min-width: 14rem;
+  padding: 0;
+  border: 0;
+}
+
+/* A name up to be typed over, in the bar and on a card. */
+.ws-name .session-name,
+.ws-card .session-name {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 0.2rem 0.4rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+}
+
+.ws-name .session-name[aria-invalid='true'],
+.ws-card .session-name[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.topbar .open-button {
+  margin-left: 0.2rem;
+  border-color: var(--rule);
+  font-size: 0.9rem;
+}
+
+/* On a phone the bar is one slim line: the room is the work's. */
+.shell.phone .topbar.phone-top {
+  justify-content: flex-start;
+  gap: 0.25rem;
+  min-height: 2.6rem;
+  padding: 0.15rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+/* A target a finger can find. */
+.shell.phone .phone-top .home-button {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.shell.phone .phone-top .ws-name {
+  min-width: 0;
+  max-width: none;
+  font-size: 1rem;
+}
+
+/* The page of workspaces: where a window starts, and where home leads. */
+.shell.at-home {
+  background: var(--bg);
+}
+
+.home {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  padding: 1.6rem max(1.1rem, calc((100% - 66rem) / 2)) 2.5rem;
+}
+
+.home-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.8rem 1.2rem;
+}
+
+.home-head h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.home-head p {
+  margin: 0.2rem 0 0;
+}
+
+.home button.primary {
+  flex: none;
+  padding: 0.45rem 0.95rem;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--panel);
+  font-weight: 550;
+}
+
+.home button.primary:hover {
+  filter: brightness(1.08);
+}
+
+.home-empty {
+  padding: 2.2rem 1.2rem;
+  border: 1px dashed var(--rule);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.home-empty p {
+  margin: 0.2rem auto;
+  max-width: 34rem;
+}
+
+.ws-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 0.8rem;
+}
+
+.ws-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.ws-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+}
+
+.ws-card.away {
+  box-shadow: none;
+  background: none;
+}
+
+.ws-card-open {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.85rem 0.95rem 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ws-card-open strong {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-family: var(--serif);
+  font-size: 1.08rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.ws-card-open .dot {
+  flex: none;
+  align-self: center;
+}
+
+.ws-card-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-card .ws-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  padding: 0 0.95rem 0.6rem;
+}
+
+.ws-card .entry-confirm,
+.ws-card .conv-problem {
+  margin: 0 0.95rem 0.7rem;
+}
+
+.home-away summary {
+  margin-bottom: 0.7rem;
+  color: var(--muted-strong);
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.home-foot {
+  margin-top: auto;
+}
+
+/* Where something is opened from: said to be that, with the way out of it. */
+.open-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.open-head h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.open-head .open-cancel {
+  flex: none;
+  border-color: var(--rule);
+  font-size: 0.9rem;
+}
+
+/* The conversations of the workspace, on the chat's own line on a phone:
+   only the mark of them, the line already saying what is being read. */
+.shell.phone .chat .pane-head {
+  position: relative; /* the menu hangs off it */
+}
+
+.conv-wrap.compact {
+  flex: none;
+}
+
+.conv-wrap.compact .conv-button {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0 0.5rem;
+  color: var(--muted-strong);
+}
+
+.conv-wrap.compact .conv-label,
+.conv-wrap.compact .conv-caret {
+  display: none;
+}
+
+.conv-count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.conv-menu .menu-empty {
+  padding: 0.5rem;
+}
+
+/* What this is, at the head of the page of workspaces: its mark and its
+   name; and beside them, under the mark of the place, the way to where it
+   is kept. */
+.topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.topbar .brand svg {
+  flex: none;
+  border-radius: 5px;
+}
+
+.topbar .github-link {
+  display: inline-grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  color: var(--muted-strong);
+  text-decoration: none;
+}
+
+.topbar .github-link:hover {
+  color: var(--ink);
+}
+
+.home-project {
+  padding: 0;
+  margin-bottom: 0.15rem;
 }
