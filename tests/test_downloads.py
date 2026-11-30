@@ -194,6 +194,42 @@ def test_what_counts_as_the_public_internet(address, public):
     assert downloads._is_public(address) is public
 
 
+def test_the_reader_adds_a_paper_by_its_address(client, services, fetched, paper_one):
+    """What the bookmark and the page behind it come to: no asking, the reader asked."""
+    added = client.post("/api/documents/fetch", json={"url": ADDRESS, "tags": ["field:labor"]})
+    assert added.status_code == 201, added.text
+    paper = added.json()
+    assert fetched == [ADDRESS]
+    assert paper["duplicate"] is False
+    assert paper["url"] == ADDRESS
+    assert paper["document"]["original_filename"] == "mobility.pdf"
+    assert paper["document"]["tags"] == ["field:labor"]
+    assert not events_of(services, "permission_requested")
+    listed = client.get("/api/documents").json()["documents"]
+    assert [item["document_id"] for item in listed] == [paper["document"]["document_id"]]
+
+    # Sent again, it is the paper there already.
+    again = client.post("/api/documents/fetch", json={"url": ADDRESS}).json()
+    assert again["duplicate"] is True
+    assert again["document"]["document_id"] == paper["document"]["document_id"]
+    assert len(client.get("/api/documents").json()["documents"]) == 1
+
+
+def test_the_agents_setting_is_not_the_readers(client, services, fetched):
+    services.set_download_mode("never")
+    assert client.post("/api/documents/fetch", json={"url": ADDRESS}).status_code == 201
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["file:///etc/passwd", "http://127.0.0.1:8765/a.pdf", "http://localhost/a.pdf", "ftp://example.org/a.pdf"],
+)
+def test_an_address_the_reader_gives_is_fetched_no_more_widely(client, url):
+    refused = client.post("/api/documents/fetch", json={"url": url})
+    assert refused.status_code == 422, refused.text
+    assert client.get("/api/documents").json()["documents"] == []
+
+
 def test_this_machine_is_never_fetched_from():
     class Handler(http.server.BaseHTTPRequestHandler):
         hits = 0

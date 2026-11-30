@@ -91,6 +91,13 @@ class SummarySave(BaseModel):
     expected_revision: str | None = None
 
 
+class WebPaper(BaseModel):
+    """A paper to fetch: the address of its PDF, and the tags to give it."""
+
+    url: str = Field(min_length=1, max_length=4000)
+    tags: list[str] = Field(default_factory=list)
+
+
 class CommentCreate(BaseModel):
     """What the reader said of a passage selected on one page of a paper."""
 
@@ -352,6 +359,15 @@ def build_router() -> APIRouter:
                 }
             )
         return {"imported": imported, "errors": errors}
+
+    @router.post("/documents/fetch", status_code=201)
+    async def fetch_document(request: Request, body: WebPaper) -> dict[str, Any]:
+        """Import the PDF at a web address: what the reader asks for by hand.
+
+        Off the event loop: the fetch waits on somebody else's server.
+        """
+        services = services_of(request)
+        return await run_in_threadpool(services.add_from_web, body.url, tags=body.tags)
 
     @router.get("/documents")
     async def list_documents(request: Request) -> dict[str, Any]:

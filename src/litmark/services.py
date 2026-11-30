@@ -306,6 +306,32 @@ class Services:
             else:
                 return revision
 
+    def add_from_web(self, url: str, *, tags: list[str] | None = None) -> dict[str, Any]:
+        """Fetch the PDF at an address the reader gave, and put it in the library.
+
+        The reader's own doing — an address typed in, or sent from the page of
+        the paper by a bookmark — so there is nothing to ask and no setting to
+        consult: `[agent] downloads` says what the agent may fetch. The fetch
+        is the same narrow one all the same (see `downloads.py`): the address
+        can have come from a page the reader was only looking at.
+        """
+        wanted = normalize_tags(tags or [])
+        fetched = downloads.fetch_pdf(url, max_bytes=self.documents.max_upload_bytes)
+        document, duplicate = self.documents.import_pdf(fetched.data, fetched.filename)
+        document_id = document.document_id
+        if wanted:
+            self.documents.tag([document_id], add=wanted)
+        if not duplicate:
+            self.enqueue_extraction(document_id)
+        self.announce_documents([document_id])
+        return {
+            "document": self.documents.get(document_id).api_json(
+                summary_text=self.documents.summary_text(document_id)
+            ),
+            "duplicate": duplicate,
+            "url": fetched.url,
+        }
+
     def import_paper(
         self,
         data: bytes,

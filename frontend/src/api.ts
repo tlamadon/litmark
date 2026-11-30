@@ -515,6 +515,12 @@ export const api = {
       errors: { filename: string; message: string }[]
     }>(`/documents${query ? `?${query}` : ''}`, { method: 'POST', body: form })
   },
+  /** Fetch the PDF at a web address and import it: the reader's own asking. */
+  addFromWeb: (url: string, tags: string[] = []) =>
+    request<{ document: DocumentRecord; duplicate: boolean; url: string }>('/documents/fetch', {
+      method: 'POST',
+      body: JSON.stringify({ url, tags }),
+    }),
   setTags: (id: string, tags: string[]) =>
     request<DocumentRecord>(`/documents/${encodeURIComponent(id)}/tags`, {
       method: 'PUT',

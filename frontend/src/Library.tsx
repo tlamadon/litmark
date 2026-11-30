@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import { api, type DocumentRecord, type NoteSummary, type SearchHit, type TagCount } from './api'
+import { ADD_PATH } from './bookmarklet'
 import { ago } from './chat/ConversationMenu'
 import { nameOf } from './papers'
 import { filterByTags, TagInput, UNTAGGED } from './Tags'
@@ -255,6 +256,15 @@ export function Library(props: LibraryProps) {
             </button>
           ))}
         </div>
+        <a
+          class="import from-web"
+          href={ADD_PATH}
+          target="_blank"
+          rel="noopener"
+          title="Add a paper by the address of its PDF, or get the bookmark that does it from a paper's page"
+        >
+          From the web…
+        </a>
         <label class="import" title="Import one or more PDFs (or drop them anywhere here)">
           Import PDFs
           <input

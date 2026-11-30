@@ -477,6 +477,17 @@ select {
   display: none;
 }
 
+/* The way to the page that adds a paper from the web: a link, dressed as the
+   button beside it. */
+a.import {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.import:hover {
+  border-color: var(--accent);
+}
+
 .sidebar h3 {
   font-size: 0.74rem;
   letter-spacing: 0.08em;
@@ -4961,6 +4972,11 @@ button.turn-selection:hover {
   align-items: center;
 }
 
+/* No room for it beside the others, and no bookmarks bar to drag to. */
+.shell.phone .library-tools .from-web {
+  display: none;
+}
+
 /* The text's bar: what is open and how it is held on one line; while it is
    being edited, what can be done to it on the next. */
 .shell.phone .editor-bar {
@@ -5743,4 +5759,135 @@ button.import.filters.on {
 .home-project {
   padding: 0;
   margin-bottom: 0.15rem;
+}
+
+/* --------------------------------------------------- adding from the web */
+
+/* A page of its own (`/add`): one thing to confirm, in the middle of the
+   window, and under it the bookmark that brings the reader here. */
+.add-page {
+  min-height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: clamp(1.2rem, 8vh, 5rem) 1rem 2rem;
+  background: var(--bg);
+}
+
+.add-card {
+  width: min(100%, 36rem);
+  padding: 1.3rem 1.5rem 1.4rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.add-card h1,
+.add-card h2 {
+  margin: 0 0 0.8rem;
+  font-family: var(--serif);
+  font-weight: 600;
+}
+
+.add-card h1 {
+  font-size: 1.4rem;
+}
+
+.add-card h2 {
+  font-size: 1.05rem;
+}
+
+.add-card p {
+  margin: 0 0 0.7rem;
+  line-height: 1.5;
+}
+
+.add-card p:last-child {
+  margin-bottom: 0;
+}
+
+.add-paper-title {
+  font-family: var(--serif);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.add-address {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0 0 0.9rem;
+  font-size: 0.86rem;
+  color: var(--muted-strong);
+}
+
+.add-address input {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 0.86rem var(--mono);
+}
+
+.add-address input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.add-problem {
+  padding: 0.6rem 0.75rem;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  color: var(--danger);
+  font-size: 0.92rem;
+}
+
+.add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.add-actions .primary {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--panel);
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.add-actions .primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.add-actions .ghost {
+  padding: 0.5rem 0.7rem;
+  border: 0;
+  background: none;
+  color: var(--muted-strong);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* The bookmark: it is dragged, so it looks like something to pick up. */
+.bookmarklet {
+  display: inline-block;
+  padding: 0.25rem 0.7rem;
+  border: 1px dashed var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: none;
+  cursor: grab;
 }

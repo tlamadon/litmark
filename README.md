@@ -663,6 +663,33 @@ until its end is clear, and the chat's message box sits above it. There is no
 swiping between panes: a sideways swipe already means something in each of
 them.
 
+### Adding a paper from the web
+
+**From the web…**, beside **Import PDFs**, opens a page of its own (`/add`)
+with one field: the address of a PDF. Litmark fetches it and puts it in the
+library, as if you had dropped the file in.
+
+The same page has a bookmark to drag to your bookmarks bar, **Add to
+Litmark**. Pressed on the page of a paper — arXiv, a working-paper series, a
+journal — it opens that page of Litmark in a new tab with the paper's PDF
+filled in, and its title; press **Fetch … and add** to confirm. The bookmark
+finds the PDF where the page names it for search engines (the
+`citation_pdf_url` tag most publishers and archives carry); a page that is
+itself a PDF is its own, and an arXiv abstract page is turned into its PDF.
+Where the page names none, the field has the page's own address for you to
+correct.
+
+Nothing is added until you press the button: the bookmark only opens the page,
+so a link on some site cannot put a paper in your library. The bookmark holds
+the address this Litmark was open at when you dragged it; drag it again if
+that changes.
+
+The file is fetched by Litmark, not by your browser, and as narrowly as the
+agent's downloads are: `http`/`https`, a host on the public internet, a PDF.
+So a paper only your library or a subscription gives you is refused by its
+publisher — download that one in the browser and drop it in. `[agent]
+downloads` does not apply: it says what the agent may fetch, and this is you.
+
 ## Reading and editing
 
 A summary or a note opens for **reading**: fully rendered, with no cursor to
