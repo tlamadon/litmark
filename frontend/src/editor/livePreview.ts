@@ -1067,10 +1067,23 @@ const theme = EditorView.baseTheme({
     borderBottom: '1px dashed var(--muted-strong)',
     cursor: 'default',
   },
-  '.cm-math-display': { display: 'inline-block', width: '100%', textAlign: 'center' },
+  '.cm-math-display': {
+    display: 'inline-block',
+    width: '100%',
+    textAlign: 'center',
+    // Set by its top, not by its last line of text: what scrolls has none to
+    // be set by, and a line would be given the room under a letter as well.
+    verticalAlign: 'top',
+  },
   // KaTeX puts 1em above and below a display. Between blank lines, which is
   // how an equation is written, that was the skip twice over.
-  '.cm-math-display .katex-display': { margin: '0' },
+  //
+  // An equation wider than the note scrolls within itself, as a table does.
+  // Left to run on, it was as wide as it was long and the text took its
+  // width: in a narrow pane, and on a phone above all, every paragraph on
+  // screen with it ran off the edge of the page. (The text is also kept from
+  // growing to what is in it: `.editor-surface .cm-content` in styles.css.)
+  '.cm-math-display .katex-display': { margin: '0', overflowX: 'auto', overflowY: 'hidden' },
   '.cm-math-skip-above .katex-display': { marginTop: '1em' },
   '.cm-math-skip-below .katex-display': { marginBottom: '1em' },
   // A table wider than the note scrolls within itself. Padding, not margin:

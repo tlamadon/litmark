@@ -1898,6 +1898,11 @@ button.tag:hover {
 .editor-surface .cm-content {
   /* A readable measure, not the full pane width. */
   max-width: 68ch;
+  /* And never wider than the pane, whatever is in it. The text is laid out
+     as an item that may shrink but, left to itself, not below the widest
+     thing in it that cannot be broken — a long equation — so one of those
+     made every line as wide as it was. */
+  min-width: 0;
   margin: 0 auto;
   caret-color: var(--accent);
 }

@@ -745,6 +745,109 @@ describeOrSkip('the application in Firefox', () => {
     )
   })
 
+  test('an equation wider than the text scrolls within itself, and the text keeps its width', async (t) => {
+    if (!(await script(client, `return !!document.querySelector('.editor .cm-content')`))) {
+      // No text on screen: the first note there is.
+      await showLibrary()
+      await click(client, '.library [data-show="notes"]')
+      if (!(await script(client, `return !!document.querySelector('.library .card.note .card-open')`))) {
+        t.skip('needs a note')
+        return
+      }
+      await click(client, '.library .card.note .card-open')
+      await waitFor(client, `!!document.querySelector('.editor .cm-content')`, { label: 'the note to open' })
+    }
+    await click(client, '.mode-tabs [data-mode="edit"]')
+    await waitFor(client, `!document.querySelector('.editor.reading')`, { label: 'edit mode' })
+    // Longer than any pane is wide, with nowhere in it to be broken.
+    const marker = `wide-equation-${Date.now()}`
+    const terms = Array.from({ length: 40 }, (_, n) => `\\beta_{${n}} x_{${n}}`).join(' + ')
+    await script(
+      client,
+      `const content = document.querySelector('.cm-content')
+       content.focus()
+       const selection = window.getSelection()
+       selection.selectAllChildren(content)
+       selection.collapseToEnd()
+       document.execCommand('insertText', false, '\\n\\n${marker}\\n\\n$$y = ' + arguments[0] + '$$\\n\\nAfter it.\\n')`,
+      [terms],
+    )
+    try {
+      // Reading, it is drawn; and it is what is looked at.
+      await click(client, '.mode-tabs [data-mode="read"]')
+      await waitFor(client, `!!document.querySelector('.editor.reading')`, { label: 'reading mode' })
+      await script(
+        client,
+        `const scroller = document.querySelector('.cm-scroller'); scroller.scrollTop = scroller.scrollHeight`,
+      )
+      const drawn = await waitFor(
+        client,
+        `(() => {
+           const equation = [...document.querySelectorAll('.cm-math-display .katex-display')].pop()
+           if (!equation || !equation.textContent.includes('39')) return null
+           const scroller = document.querySelector('.cm-scroller')
+           const view = scroller.getBoundingClientRect()
+           const lines = [...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.getBoundingClientRect())
+           return {
+             // The equation is longer than the room it has, and has it to scroll in.
+             equation: [equation.clientWidth, equation.scrollWidth],
+             // Nothing of the text is wider than the pane for it.
+             text: Math.round(Math.max(...lines.map((line) => line.width))),
+             pane: scroller.clientWidth,
+             sideways: scroller.scrollWidth - scroller.clientWidth,
+             pastTheEdge: lines.some((line) => line.right > view.right + 1),
+           }
+         })()`,
+        { label: 'the long equation to be drawn' },
+      )
+      assert.ok(drawn.equation[1] > drawn.equation[0] + 50, `the equation is not wider than its room: ${JSON.stringify(drawn)}`)
+      assert.ok(drawn.text <= drawn.pane, `the text is wider than its pane: ${JSON.stringify(drawn)}`)
+      assert.equal(drawn.sideways, 0, `the text scrolls sideways: ${JSON.stringify(drawn)}`)
+      assert.equal(drawn.pastTheEdge, false, JSON.stringify(drawn))
+      // Scrolled, within itself, to its end.
+      const scrolled = await script(
+        client,
+        `const equation = [...document.querySelectorAll('.cm-math-display .katex-display')].pop()
+         equation.scrollLeft = 1e6
+         return [Math.round(equation.scrollLeft), equation.scrollWidth - equation.clientWidth]`,
+      )
+      assert.ok(scrolled[0] > 0 && Math.abs(scrolled[0] - scrolled[1]) <= 2, JSON.stringify(scrolled))
+    } finally {
+      // Taken out again, by the editor's own undo: the note is left as it was found.
+      await click(client, '.mode-tabs [data-mode="edit"]')
+      await waitFor(client, `!document.querySelector('.editor.reading')`, { label: 'edit mode' })
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const there = await script(
+          client,
+          `document.querySelector('.cm-content').focus()
+           return document.querySelector('.cm-content').textContent.includes(arguments[0])`,
+          [marker],
+        )
+        if (!there) break
+        await client.command('WebDriver:PerformActions', {
+          actions: [
+            {
+              type: 'key',
+              id: 'keys',
+              actions: [
+                { type: 'keyDown', value: '' },
+                { type: 'keyDown', value: 'z' },
+                { type: 'keyUp', value: 'z' },
+                { type: 'keyUp', value: '' },
+              ],
+            },
+          ],
+        })
+        await client.command('WebDriver:ReleaseActions', {})
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
+      await script(client, `document.querySelector('.cm-scroller').scrollTop = 0`)
+      await click(client, '.mode-tabs [data-mode="read"]')
+      // What was typed and taken back is saved as taken back before anything else is done.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    }
+  })
+
   test('a workspace comes back with what was on screen in it', async () => {
     // Whatever is open now belongs to the workspace on screen. Note it, start
     // another from the page that lists them, and come back.
