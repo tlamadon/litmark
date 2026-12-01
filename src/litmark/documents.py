@@ -27,6 +27,7 @@ from .extraction import (
     normalize_text,
     pdf_metadata,
 )
+from .textindex import Found, Section, TextIndex, outline_of_pdf, query_terms
 from .workspace import Workspace, atomic_write_bytes, atomic_write_text, revision_of, sha256_bytes, utcnow
 
 log = logging.getLogger(__name__)
@@ -169,9 +170,14 @@ class SearchHit:
     snippet: str
     quote: str
     score: float
+    # The passage the words were found in, whole: about a paragraph, as it is
+    # read. Empty where the library was searched without its index.
+    passage: str = ""
+    # The section of the paper the passage is in, where its sections are known.
+    section: str | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        payload = {
             "document_id": self.document_id,
             "document_title": self.document_title,
             "page_number": self.page_number,
@@ -180,6 +186,11 @@ class SearchHit:
             "quote": self.quote,
             "score": round(self.score, 4),
         }
+        if self.passage:
+            payload["passage"] = self.passage
+        if self.section:
+            payload["section"] = self.section
+        return payload
 
 
 class DocumentStore:
@@ -194,6 +205,10 @@ class DocumentStore:
         # Papers storage had no text for, so a search does not ask again for
         # each of them on every query. Cleared whenever the project syncs.
         self._no_pages: set[str] = set()
+        # What the papers say, in passages, and their sections: derived from
+        # the extracted text and made again whenever that changes (`textindex.py`).
+        self._index = TextIndex(workspace.state_dir / "index.sqlite")
+        self._index_lock = threading.Lock()
 
     # ---------------------------------------------------------------- paths
 
@@ -444,6 +459,7 @@ class DocumentStore:
         trash = self._workspace.history_dir / f"deleted-{utcnow().replace(':', '')}-{document_id}"
         shutil.move(str(directory), str(trash))
         self._extraction_cache.pop(document_id, None)
+        self._unindex(document_id)
 
     # ------------------------------------------------------------ extraction
 
@@ -458,6 +474,9 @@ class DocumentStore:
         pdf = self._workspace.resolve_inside(self.pdf_path(document_id))
         try:
             extraction = extract_pdf(pdf)
+            # The paper's own table of contents, kept with its text: a machine
+            # that has the text and not the PDF still knows its sections.
+            extraction.outline = outline_of_pdf(pdf)
             atomic_write_text(
                 self.pages_path(document_id),
                 json.dumps(extraction.to_json(), ensure_ascii=False) + "\n",
@@ -519,7 +538,9 @@ class DocumentStore:
                     "error": "No text could be extracted, so no summary can be written.",
                 }
 
-        self.update(document_id, finished)
+        updated = self.update(document_id, finished)
+        if self._index.available and updated.searchable:
+            self._ensure_indexed([updated])
         return {
             "status": OK,
             "pages": extraction.page_count,
@@ -592,6 +613,85 @@ class DocumentStore:
 
     # --------------------------------------------------------------- search
 
+    # ---------------------------------------------------------------- index
+
+    def _index_stamp(self, document: Document) -> str | None:
+        """What a paper's index was made from; ``None`` if it has no text to index.
+
+        Its extracted text, by the file's own account of itself — read without
+        opening it, since the file is large and this is asked of every paper
+        on every search — and whether its PDF is here, which is where the
+        outline of a paper extracted before outlines were kept is read from.
+        """
+        path = self._workspace.resolve_inside(self.pages_path(document.document_id))
+        if not path.is_file():
+            try:
+                self.extraction(document.document_id)  # Fetches it, where there is storage.
+            except NotFound:
+                return None
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        has_pdf = self._workspace.resolve_inside(self.pdf_path(document.document_id)).is_file()
+        return f"{document.sha256}:{stat.st_mtime_ns}:{stat.st_size}:{int(has_pdf)}"
+
+    def _ensure_indexed(self, documents: list[Document]) -> None:
+        """Index the papers that are not, or whose text has changed since they were."""
+        with self._index_lock:
+            known = self._index.stamps()
+            for document in documents:
+                stamp = self._index_stamp(document)
+                if stamp is None or known.get(document.document_id) == stamp:
+                    continue
+                try:
+                    extraction = self._extraction_for_index(document.document_id)
+                    outline = extraction.outline
+                    if outline is None:
+                        pdf = self._workspace.resolve_inside(self.pdf_path(document.document_id))
+                        outline = outline_of_pdf(pdf) if pdf.is_file() else None
+                    self._index.put(document.document_id, stamp, extraction, outline)
+                except Exception:  # noqa: BLE001 - one paper's fault is not the library's
+                    log.exception("Could not index %s", document.document_id)
+
+    def _extraction_for_index(self, document_id: str) -> DocumentExtraction:
+        """A paper's extracted text, read to be indexed and then let go of.
+
+        Not kept as `extraction` keeps what it reads: that is for a paper being
+        read, and indexing goes through every paper in the library once.
+        """
+        cached = self._extraction_cache.get(document_id)
+        if cached is not None:
+            return cached[1]
+        path = self._workspace.resolve_inside(self.pages_path(document_id))
+        return DocumentExtraction.from_json(json.loads(path.read_text("utf-8")))
+
+    def index_all(self) -> None:
+        """Bring the index up to date with every paper: done when a project is opened."""
+        if self._index.available:
+            self._ensure_indexed([document for document in self.list() if document.searchable])
+
+    def _unindex(self, document_id: str) -> None:
+        try:
+            self._index.remove(document_id)
+        except Exception:  # noqa: BLE001 - what is derived can always be made again
+            log.exception("Could not take %s out of the index", document_id)
+
+    def sections(self, document_id: str) -> tuple[str | None, list[Section]]:
+        """A paper's sections and the pages they begin on, and where they were got from.
+
+        From the PDF's outline (``"outline"``) or from headings found in the
+        text (``"headings"``), which is a guess; ``None`` and no sections for a
+        paper that has neither, or no text.
+        """
+        document = self.get(document_id)
+        if not document.searchable or not self._index.available:
+            return None, []
+        self._ensure_indexed([document])
+        return self._index.sections(document_id)
+
+    # --------------------------------------------------------------- search
+
     def search(
         self,
         query: str,
@@ -600,25 +700,48 @@ class DocumentStore:
         tags: list[str] | None = None,
         limit: int = 20,
     ) -> list[SearchHit]:
-        """Case-insensitive keyword search over extracted page text.
+        """The passages of the papers that best answer a few words, best first.
 
-        Keyword search over the extracted text is enough for this application;
-        no embedding service or vector database is involved.
+        Through the index of passages: words matched by their stems and ranked,
+        the words as a phrase before all of them in one passage, before any of
+        them. Keyword search, not meaning: no embedding service or vector
+        database is involved. Where SQLite has no full-text index, or the
+        index fails, the papers are read through as they used to be.
         """
+        if not query_terms(query):
+            return []
+        tagged = self.with_tags(tags)
+        within = [
+            document
+            for document in self.list()
+            if (not document_ids or document.document_id in document_ids)
+            and (tagged is None or document.document_id in tagged)
+            and document.searchable
+        ]
+        if not within:
+            return []
+        if self._index.available:
+            try:
+                self._ensure_indexed(within)
+                found = self._index.search(
+                    query, document_ids=[d.document_id for d in within], limit=limit
+                )
+            except Exception:  # noqa: BLE001 - a search is answered, with or without the index
+                log.exception("The index could not answer; reading the papers through instead")
+            else:
+                titles = {document.document_id: document.display_title for document in within}
+                return [_hit(item, titles[item.document_id], query) for item in found]
+        return self._scan(query, within, limit)
+
+    def _scan(self, query: str, within: list[Document], limit: int) -> list[SearchHit]:
+        """Search by reading every page: what search was, kept for where there is no index."""
         terms = [t for t in re.split(r"\s+", normalize_text(query).text.strip().lower()) if t]
         if not terms:
             return []
         phrase = " ".join(terms)
-        tagged = self.with_tags(tags)
 
         hits: list[SearchHit] = []
-        for document in self.list():
-            if document_ids and document.document_id not in document_ids:
-                continue
-            if tagged is not None and document.document_id not in tagged:
-                continue
-            if not document.searchable:
-                continue
+        for document in within:
             try:
                 extraction = self.extraction(document.document_id)
             except NotFound:
@@ -730,6 +853,39 @@ def surname_of(name: str) -> str:
     while start > 0 and tokens[start - 1].lower() in _PARTICLES:
         start -= 1
     return " ".join(tokens[start:])
+
+
+def _hit(found: Found, title: str, query: str) -> SearchHit:
+    """A passage the index found, as a search answers with it.
+
+    With the words that were looked for picked out of it, as they are written
+    there: the phrase if it is in the passage, else the first of the words.
+    """
+    text = found.text
+    lowered = text.lower()
+    terms = query_terms(query)
+    start = lowered.find(" ".join(terms)) if terms else -1
+    length = len(" ".join(terms))
+    if start < 0:
+        # By its stem, near enough: "restriction" is found in "restrictions".
+        for term in sorted(terms, key=len, reverse=True):
+            match = re.search(rf"\b{re.escape(term[: max(4, len(term) - 3)])}\w*", lowered)
+            if match:
+                start, length = match.start(), match.end() - match.start()
+                break
+    if start < 0:
+        start, length = 0, min(len(text), 80)
+    return SearchHit(
+        document_id=found.document_id,
+        document_title=title,
+        page_number=found.page_number,
+        page_label=found.page_label,
+        snippet=_snippet(text, start, start + length),
+        quote=text[start : start + length],
+        score=found.score,
+        passage=text,
+        section=found.section,
+    )
 
 
 def _snippet(text: str, start: int, end: int, *, window: int = 110) -> str:

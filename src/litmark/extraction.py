@@ -146,6 +146,10 @@ class DocumentExtraction:
     pages: list[PageExtraction]
     warnings: list[str] = field(default_factory=list)
     extraction_version: str = EXTRACTION_VERSION
+    # The PDF's own table of contents — titles, depth, pages — read when its
+    # text was; ``None`` in what was extracted before that was done, which is
+    # not the same as the paper having none (an empty list).
+    outline: list[dict[str, Any]] | None = None
 
     @property
     def page_count(self) -> int:
@@ -171,6 +175,7 @@ class DocumentExtraction:
             "quality": self.quality,
             "warnings": self.warnings,
             "empty_pages": self.empty_pages(),
+            **({} if self.outline is None else {"outline": self.outline}),
             "pages": [page.to_json() for page in self.pages],
         }
 
@@ -180,6 +185,7 @@ class DocumentExtraction:
             pages=[PageExtraction.from_json(p) for p in data.get("pages", [])],
             warnings=list(data.get("warnings", [])),
             extraction_version=str(data.get("extraction_version", "0")),
+            outline=list(data["outline"]) if isinstance(data.get("outline"), list) else None,
         )
 
 

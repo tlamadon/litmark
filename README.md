@@ -566,6 +566,7 @@ A script can still send the password as HTTP Basic (`curl -u any:$PASSWORD`).
 | `references.bib` | Generated BibTeX bibliography of the imported documents. |
 | `.gitignore` | Written when the project is a repository: keeps `.research/`, extracted text, and stored PDFs out of git. |
 | `.research/state.sqlite` | Conversations, events, jobs, run state, change log. |
+| `.research/index.sqlite` | The papers' text in passages and their sections, for search. Worked out from the extracted text; made again if it is deleted. |
 | `.research/history/` | Previous file contents, for review and undo. |
 | `.research/runs/` | Staged agent edits and run diagnostics. |
 
@@ -733,6 +734,40 @@ brings the note back — unless a note of that name has been written since,
 which is not written over. The agent and sessions elsewhere can delete a note
 too (`delete_note`, `litmark delete`), on the same record and with the same
 undo.
+
+## How the papers are searched
+
+Asking the agent something, searching the library, `recall` over MCP and
+`litmark search` all go through one index of what the papers say.
+
+- **It answers with passages, not pages.** Each page is cut into pieces of
+  about a paragraph — where its lines leave room, or after a sentence once a
+  piece is long enough — with a heading kept on the paragraph it heads. A
+  search returns the passages that match, whole, each with its page and the
+  section it is in, so the agent can often quote from a match without reading
+  its page.
+- **It is a full-text index**, SQLite's own (FTS5), so there is nothing to
+  install or run. Words are matched by their stems — *restriction* finds
+  *restrictions* — and ranked. A question is asked three ways, each filling
+  what the last left: the words as a phrase, all of them in one passage, any
+  of them. In a search of several papers one paper gives at most four
+  passages, so a long one does not crowd the others out.
+- **Each paper has a map of its sections**: its headings and the pages each
+  runs over. It comes from the PDF's own table of contents where there is
+  one; otherwise from headings found in the text — numbered ones whose
+  numbers follow on, and the names every paper uses — which is a guess, and
+  is said to be one. The agent has it as `list_sections`, to go straight to a
+  paper's data or its identification argument.
+
+It is keyword search, not meaning: a paper that says *labor market power* is
+not found by asking for *monopsony*. No embedding service or vector database
+is involved.
+
+The index is `.research/index.sqlite`. It is worked out from the extracted
+text and never synced: a paper is indexed when its text is extracted, the
+whole library when a project is opened by a version that has not indexed it,
+and the file can be deleted — it is made again. Where SQLite was built without
+FTS5, search reads the papers through as it used to, a page to a hit.
 
 ## Papers, by author and year
 

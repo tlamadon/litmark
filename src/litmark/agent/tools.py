@@ -301,8 +301,63 @@ class ProjectTools:
             "matches": [hit.to_json() for hit in hits],
             "count": len(hits),
             "note": (
-                "Page numbers are one-based physical PDF positions. Use read_pages "
-                "to see full page text before quoting."
+                "Each match is a passage of a paper, whole, best first: the words as "
+                "a phrase, then all of them in one passage, then any of them, "
+                "matched by their stems. A passage can be quoted from as it "
+                "stands — pass its page_number and the words to resolve_source. "
+                "Read the pages around it with read_pages when what it says "
+                "depends on what comes before. Page numbers are one-based "
+                "physical PDF positions."
+            ),
+        }
+
+    def list_sections(self, document_id: str) -> dict[str, Any]:
+        """A paper's sections and the pages each runs over."""
+        document = self.documents.get(document_id)
+        source, sections = self.documents.sections(document_id)
+        last = document.page_count or (sections[-1].page_number if sections else 0)
+        listed = []
+        for index, section in enumerate(sections):
+            # It runs to where the next one at its level, or above it, begins.
+            following = next(
+                (later for later in sections[index + 1 :] if later.level <= section.level), None
+            )
+            listed.append(
+                {
+                    "title": section.title,
+                    "level": section.level,
+                    "page_number": section.page_number,
+                    "page_label": section.page_label,
+                    "to_page": max(
+                        section.page_number, following.page_number if following else last
+                    ),
+                }
+            )
+        if source == "outline":
+            note = "From the PDF's own table of contents."
+        elif source == "headings":
+            note = (
+                "The PDF has no table of contents; these are headings found in its "
+                "text, which is a guess: one may be missing, or not be a heading."
+            )
+        elif not document.searchable:
+            note = "No text was read from this paper, so its sections are not known."
+        else:
+            note = (
+                "No sections were found: the PDF has no table of contents and no "
+                "headings were recognised in its text. Search it, or read its pages."
+            )
+        return {
+            "document_id": document_id,
+            "title": document.display_title,
+            "page_count": document.page_count,
+            "source": source,
+            "sections": listed,
+            "count": len(listed),
+            "note": (
+                f"{note} A section's pages are page_number to to_page, as one-based "
+                "physical PDF positions; the page a section ends on is also where "
+                "the next begins. Read them with read_pages."
             ),
         }
 
@@ -1079,8 +1134,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "search_documents",
         "description": (
-            "Keyword search over extracted page text. Returns matching passages with "
-            "document IDs and one-based physical page numbers."
+            "Search the papers' text. Returns the passages that best match — each "
+            "about a paragraph, whole, with its document ID, one-based physical "
+            "page number and the section it is in — so a match can often be "
+            "quoted from without reading its page. Words are matched by their "
+            "stems; it is keyword search, so try the paper's own terms, and "
+            "another wording if the first finds little."
         ),
         "input_schema": {
             "type": "object",
@@ -1099,6 +1158,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 },
             },
             "required": ["query"],
+        },
+    },
+    {
+        "name": "list_sections",
+        "description": (
+            "A paper's sections — its headings, in order, with the pages each runs "
+            "over. Use it to go straight to the part of a paper a question is "
+            "about (the data, the identification argument, an appendix) and read "
+            "those pages, rather than searching for it or reading from the start."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"document_id": {"type": "string"}},
+            "required": ["document_id"],
         },
     },
     {

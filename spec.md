@@ -218,6 +218,13 @@ Each submitted message includes explicit context: active note ID and revision, s
 
 Prefer searching and reading relevant pages over placing the entire corpus in each prompt. Keyword search over extracted text is sufficient initially; an embedding service or vector database is not required.
 
+*(Added after v0.1.)* Search goes through an index derived from the extracted text, in `.research/index.sqlite` (SQLite FTS5; no service). *(v0.1 read every page of every paper again for each query and answered with one hit to a page, which then had to be read whole.)*
+
+- **Passages.** A page is cut into pieces of about a paragraph: at the room between runs of lines, and within a long run after a sentence once the piece is long enough (about 150 words, never more than 230), with a short piece — a heading — joined to what follows. A passage does not cross a page, so it is cited by its page and a quotation from it. A search answers with passages, whole, each with its page and section.
+- **Ranking.** Words are matched by their stems and ranked by BM25, in three tiers each filling what the one before left: the words as a phrase, all of them in one passage, any of them. In a search of several documents one document gives at most four passages. What is typed is only ever words: it is never interpreted as the index's query syntax.
+- **Sections.** Each document has its headings and the pages they begin on: from the PDF's outline, which is read at extraction and kept with the extracted text; otherwise from headings recognised in the text — numbered headings whose numbers follow on, and conventional names — set no smaller than the page's text, clear of the head and foot of the page, not repeated across pages, and not in a run of three such lines (a table). That is a guess and is reported as one. Fewer than two headings is no map.
+- **Keeping it current.** A document is indexed from its extracted text and re-indexed when that changes; the library is brought up to date when a project is opened and before a search. The index is derived, not synced, and is rebuilt if lost. Without FTS5, or if the index fails, search falls back to reading the pages through.
+
 ### Runtime behavior
 
 - Stream public assistant text, tool names/status, errors, and changed-file notifications.
@@ -244,7 +251,8 @@ Provide project tools with explicit schemas:
 | --- | --- |
 | `list_documents` | IDs, metadata, tags, summaries, and availability status; optionally only the documents carrying given tags. |
 | `tag_documents` | Tags added to, or removed from, one or more documents. |
-| `search_documents` | Matching passages with document IDs and physical page numbers; optionally restricted to documents carrying given tags. |
+| `search_documents` | The passages that best match, whole, with document IDs, physical page numbers and the section each is in; optionally restricted to documents carrying given tags. |
+| `list_sections` | A document's headings with the pages each runs over, and whether they come from the PDF's outline or were recognised in its text. |
 | `recall` | What the project already holds on a subject, across notes, summaries and page text, with excerpts. |
 | `read_pages` | Extracted page text and extraction warnings. |
 | `read_note` | Markdown text and current revision/hash. |
@@ -291,6 +299,7 @@ Keep user material as files in a movable project directory. Proposed layout:
 | `references.json` | Versioned source registry. |
 | `references.bib` | Generated BibTeX bibliography of the imported documents. |
 | `.research/state.sqlite` | Conversations, durable events, jobs, run state, and change log. |
+| `.research/index.sqlite` | Passages of the documents' text and their sections, for search. Derived; rebuilt if lost. |
 | `.research/history/` | Previous file contents for review and undo. |
 | `.research/runs/` | Staged edits and run diagnostics. |
 

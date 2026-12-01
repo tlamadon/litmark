@@ -121,6 +121,10 @@ def create_app(
         recovered = services.recover()
         services.runner.start()
         services.start_sync()
+        # The index of what the papers say is brought up to date off to the
+        # side: a library opened by this version for the first time has every
+        # paper to index, and a search that comes first does it itself.
+        asyncio.get_running_loop().run_in_executor(None, services.documents.index_all)
         if mcp_sessions is not None:
             await mcp_running.enter_async_context(mcp_sessions.run())  # type: ignore[attr-defined]
         log.info(

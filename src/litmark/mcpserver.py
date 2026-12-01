@@ -53,6 +53,7 @@ UPLOAD_TTL_SECONDS = 15 * 60
 READ_ONLY = {
     "list_documents",
     "search_documents",
+    "list_sections",
     "recall",
     "read_pages",
     "list_notes",
@@ -89,6 +90,9 @@ Learning from earlier work
   (`read_note`, `read_summary`, `read_pages`).
 - `list_documents` shows every paper with its tags; tags (`field:labor`,
   `jmp:2026`) are how the user groups them. It also gives each paper's `link`.
+- `search_documents` answers with whole passages, which can be quoted from as
+  they stand; `list_sections` gives a paper's headings and their pages, to go
+  straight to the part a question is about.
 
 Setting something down
 - `append_note` adds to the end of a note without reading or disturbing the

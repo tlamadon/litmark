@@ -159,6 +159,14 @@ export function describeTool(entry: ToolEntry, names: Names): Activity {
       }
     }
 
+    case 'list_sections':
+      return {
+        ...base,
+        verb: 'looked up',
+        target: `the sections of ${names.document(documentId)}${count(result, 'section', 'sections')}`,
+        open: documentId ? { kind: 'document', documentId, page: 1 } : undefined,
+      }
+
     case 'read_pages': {
       const pages = (Array.isArray(input.pages) ? input.pages : [])
         .map(Number)
