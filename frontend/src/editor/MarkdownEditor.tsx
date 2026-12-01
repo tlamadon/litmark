@@ -8,7 +8,7 @@
 
 import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands'
 import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state'
-import { search, searchKeymap } from '@codemirror/search'
+import { openSearchPanel, search, searchKeymap } from '@codemirror/search'
 import {
   EditorView,
   keymap,
@@ -21,6 +21,7 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { ApiError } from '../api'
+import { asksToFind, findPane } from '../find'
 import { headingsOf } from '../outline'
 import { BarIcon, BarTitle, PaneTitle } from '../PaneHead'
 import type { KnownPaper } from '../papers'
@@ -139,6 +140,7 @@ const fromDisk = Annotation.define<boolean>()
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
   const host = useRef<HTMLDivElement | null>(null)
+  const root = useRef<HTMLDivElement | null>(null)
   const view = useRef<EditorView | null>(null)
   const revision = useRef<string | null>(props.revision)
   const timer = useRef<number | null>(null)
@@ -173,6 +175,21 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   // Keep a stable reference to the latest props for use inside CodeMirror.
   const latest = useRef(props)
   latest.current = props
+
+  // Ctrl-F, when it is this text that is being worked in. The editor has a
+  // search of its own, over the whole of the text, but hears the keys only
+  // while the cursor is in it — and a text being read has no cursor there.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!asksToFind(event) || event.defaultPrevented) return
+      const editor = view.current
+      if (!editor || findPane() !== root.current) return
+      event.preventDefault()
+      openSearchPanel(editor)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const flush = (): Promise<void> => {
     const run = flushNow()
@@ -537,7 +554,8 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   }
 
   return (
-    <div class={reading ? 'editor reading' : 'editor'}>
+    // A Ctrl-F here is for this text (see `find.ts`).
+    <div class={reading ? 'editor reading' : 'editor'} ref={root} data-find="text">
       <div class="editor-bar">
         {props.back !== undefined && (
           <button

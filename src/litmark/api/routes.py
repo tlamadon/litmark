@@ -30,6 +30,7 @@ from ..references import (
     RESOLVED,
     Reference,
     citations_by_reference,
+    find_in_pages,
     find_page,
     locate_quote,
     rects_for_range,
@@ -528,6 +529,18 @@ def build_router() -> APIRouter:
             "warnings": extraction.warnings,
             "pages": pages,
         }
+
+    @router.get("/documents/{document_id}/find")
+    async def find_in_document(request: Request, document_id: str, q: str = "") -> dict[str, Any]:
+        """Where a phrase is written in one paper: every place, with where it is on its page."""
+        services = services_of(request)
+        document = services.documents.get(document_id)
+        if not document.searchable:
+            # No text was read from it: said, not answered as "not found".
+            return {"query": q, "searchable": False, "matches": [], "total": 0, "truncated": False}
+        pages = services.documents.extraction(document_id).pages
+        found = await run_in_threadpool(find_in_pages, pages, q)
+        return {"query": q, "searchable": True, **found}
 
     @router.get("/documents/{document_id}/summary")
     async def get_summary(request: Request, document_id: str) -> dict[str, Any]:

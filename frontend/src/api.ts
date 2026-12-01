@@ -471,6 +471,23 @@ export interface SyncState {
   running: boolean
 }
 
+/** A place a phrase is written in a paper: the page, and a rectangle to each line of it. */
+export interface FoundPlace {
+  page_number: number
+  /** As a reference's: fractions of the page as displayed, from its top left. */
+  rects: number[][]
+}
+
+export interface FoundInDocument {
+  query: string
+  /** False for a paper no text was read from: there is nothing to find in it. */
+  searchable: boolean
+  matches: FoundPlace[]
+  /** How many there are; more than `matches` when the list was cut short. */
+  total: number
+  truncated: boolean
+}
+
 /** The version running, and a later one if one has been released. */
 export interface VersionInfo {
   version: string
@@ -517,6 +534,11 @@ export const api = {
       errors: { filename: string; message: string }[]
     }>(`/documents${query ? `?${query}` : ''}`, { method: 'POST', body: form })
   },
+  /** Every place a phrase is written in a paper, with where each is on its page. */
+  findInDocument: (id: string, query: string) =>
+    request<FoundInDocument>(
+      `/documents/${encodeURIComponent(id)}/find?q=${encodeURIComponent(query)}`,
+    ),
   /** Fetch the PDF at a web address and import it: the reader's own asking. */
   addFromWeb: (url: string, tags: string[] = []) =>
     request<{ document: DocumentRecord; duplicate: boolean; url: string }>('/documents/fetch', {

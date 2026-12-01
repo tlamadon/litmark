@@ -10,10 +10,10 @@ from __future__ import annotations
 import pathlib
 
 import pytest
-from conftest import make_pdf, rotate_and_crop
+from conftest import make_pdf, rotate_and_crop, upload, wait_for_extraction
 
 from litmark.extraction import extract_pdf
-from litmark.references import locate_quote
+from litmark.references import find_in_pages, locate_quote
 
 # Asymmetric crop in PDF user space (bottom-left origin) on a 612x792 page.
 CROP = (60.0, 150.0, 520.0, 690.0)
@@ -132,3 +132,62 @@ def test_multiline_quote_produces_one_rectangle_per_line(tmp_path):
     assert len(match.rects) == 2, match.rects
     first, second = match.rects
     assert first[3] <= second[1] + 0.01, "line rectangles should not overlap vertically"
+
+
+# ------------------------------------------------------- finding a phrase
+
+
+def test_every_place_a_phrase_is_written_is_found_in_reading_order(client, paper_one):
+    """What Ctrl-F in the paper asks for: each place, with where it is on its page."""
+    document_id = upload(client, "p.pdf", paper_one)["imported"][0]["document"]["document_id"]
+    wait_for_extraction(client, document_id)
+
+    def find(query: str) -> dict:
+        response = client.get(f"/api/documents/{document_id}/find", params={"q": query})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # Once on the first page and twice on the second, whatever the case typed.
+    found = find("the EFFECT is economically")
+    assert found["searchable"] is True
+    assert (found["total"], found["truncated"]) == (3, False)
+    assert [match["page_number"] for match in found["matches"]] == [1, 2, 2]
+    first, second, third = found["matches"]
+    assert second["rects"][0][1] < third["rects"][0][1], "the two on a page are top to bottom"
+    for match in found["matches"]:
+        for x0, y0, x1, y1 in match["rects"]:
+            assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
+
+    # A phrase that runs over the end of a line is one place, a rectangle to each line.
+    over = find("relies on a mobility restriction")
+    assert over["total"] == 1
+    assert len(over["matches"][0]["rects"]) == 2
+    # And is where a reference to the same words is.
+    cited = client.post(
+        "/api/references",
+        json={"document_id": document_id, "page_number": 1, "quote": "relies on a mobility restriction"},
+    ).json()
+    assert over["matches"][0]["rects"] == cited["rects"]
+
+    assert find("no such words in it")["total"] == 0
+    assert find("   ")["matches"] == []
+    assert client.get("/api/documents/doc-999/find", params={"q": "x"}).status_code == 404
+
+
+def test_a_search_with_too_many_places_says_it_was_cut_short(paper_one, tmp_path):
+    path = tmp_path / "p.pdf"
+    path.write_bytes(paper_one)
+    pages = extract_pdf(path).pages
+    found = find_in_pages(pages, "e", limit=5)
+    assert len(found["matches"]) == 5
+    assert found["truncated"] is True
+    assert found["total"] > 5
+    # Places do not overlap: "ee" is not found twice in three of them.
+    assert find_in_pages(pages, "ee")["total"] == sum(p.text.lower().count("ee") for p in pages)
+
+
+def test_a_paper_with_no_text_says_so_rather_than_finding_nothing(client, blank_paper):
+    document_id = upload(client, "scan.pdf", blank_paper)["imported"][0]["document"]["document_id"]
+    wait_for_extraction(client, document_id)
+    found = client.get(f"/api/documents/{document_id}/find", params={"q": "wage"}).json()
+    assert found == {"query": "wage", "searchable": False, "matches": [], "total": 0, "truncated": False}

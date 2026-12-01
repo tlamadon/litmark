@@ -1233,6 +1233,115 @@ describeOrSkip('the application in Firefox', () => {
     }
   })
 
+  test('Ctrl-F over the paper finds a phrase through all of it; over the text, opens the text\'s own search', async (t) => {
+    await showPaper()
+    if (await script(client, `return !!document.querySelector('.pdf.inking')`)) {
+      await click(client, '[data-action="ink"]')
+    }
+    await waitFor(client, `!!document.querySelector('.pdf-text-layer span')`, { label: 'the text of a page' })
+    /** The pointer put over something, and Ctrl-F pressed: as a reader would. */
+    const findOver = async (selector) => {
+      const at = await script(
+        client,
+        `const box = document.querySelector(arguments[0]).getBoundingClientRect()
+         return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }`,
+        [selector],
+      )
+      await client.command('WebDriver:PerformActions', {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'mouse',
+            parameters: { pointerType: 'mouse' },
+            actions: [{ type: 'pointerMove', duration: 0, x: at.x, y: at.y }],
+          },
+          {
+            type: 'key',
+            id: 'keys',
+            actions: [
+              { type: 'pause', duration: 50 },
+              { type: 'keyDown', value: '' },
+              { type: 'keyDown', value: 'f' },
+              { type: 'keyUp', value: 'f' },
+              { type: 'keyUp', value: '' },
+            ],
+          },
+        ],
+      })
+      await client.command('WebDriver:ReleaseActions', {})
+    }
+    /** Typed into the box that has the keyboard, as the page hears typing. */
+    const typeInto = (selector, value) =>
+      script(
+        client,
+        `const box = document.querySelector(arguments[0])
+         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+         set.call(box, arguments[1])
+         box.dispatchEvent(new Event('input', { bubbles: true }))`,
+        [selector, value],
+      )
+
+    // Nothing is selected, and the keyboard is nowhere: what the pointer is over decides.
+    await script(client, `window.getSelection().removeAllRanges(); document.activeElement?.blur()`)
+    await findOver('.pdf-scroll')
+    await waitFor(client, `document.activeElement?.matches('.find-bar input')`, {
+      label: 'the line for finding in the paper, with the keyboard in it',
+    })
+    // A word the page has, typed in another case than it is written in.
+    const word = await script(
+      client,
+      `const words = [...document.querySelectorAll('.pdf-text-layer span')]
+         .flatMap((span) => span.textContent.split(/[^A-Za-z]+/))
+         .filter((word) => word.length >= 6)
+       return words[0] ?? null`,
+    )
+    if (!word) {
+      t.skip('needs a paper with words on the page in view')
+      return
+    }
+    await typeInto('.find-bar input', word.toUpperCase())
+    await waitFor(client, `!!document.querySelector('.pdf-find.current')`, { label: 'the phrase to be found' })
+    const found = await script(
+      client,
+      `const current = document.querySelector('.pdf-find.current').getBoundingClientRect()
+       const view = document.querySelector('.pdf-scroll').getBoundingClientRect()
+       // Under the place the view is at are the words that were looked for.
+       const under = [...document.querySelectorAll('.pdf-text-layer span')].find((span) => {
+         const box = span.getBoundingClientRect()
+         const y = current.top + current.height / 2
+         return y > box.top && y < box.bottom && box.left < current.right && box.right > current.left
+       })
+       return {
+         says: document.querySelector('.find-says').textContent,
+         places: document.querySelectorAll('.pdf-find').length,
+         inView: current.top >= view.top && current.bottom <= view.bottom,
+         under: under ? under.textContent.toLowerCase() : null,
+       }`,
+    )
+    assert.match(found.says, /^1 of /, JSON.stringify(found))
+    assert.ok(found.places >= 1 && found.inView, JSON.stringify(found))
+    assert.ok(found.under?.includes(word.toLowerCase()), `the place marked is not over “${word}”: ${JSON.stringify(found)}`)
+
+    await typeInto('.find-bar input', 'qqzzxxqq')
+    await waitFor(client, `document.querySelector('.find-says')?.textContent === 'Not found'`, {
+      label: 'a phrase that is not in the paper to be said not to be',
+    })
+    assert.equal(await script(client, `return document.querySelectorAll('.pdf-find').length`), 0)
+    await click(client, '[data-action="find-close"]')
+    await waitFor(client, `!document.querySelector('.find-bar')`, { label: 'the search to be put away' })
+
+    // Over a text that is being read, the same key opens the editor's search of it.
+    if (!(await script(client, `return !!document.querySelector('.editor[data-find] .cm-content')`))) return
+    await script(client, `window.getSelection().removeAllRanges(); document.activeElement?.blur()`)
+    await findOver('.editor-surface')
+    await waitFor(client, `document.activeElement?.matches('.editor .cm-search input[name="search"]')`, {
+      label: 'the search of the text, with the keyboard in it',
+    })
+    assert.equal(await script(client, `return !!document.querySelector('.find-bar')`), false)
+    await click(client, '.editor .cm-search button[name="close"]')
+    await waitFor(client, `!document.querySelector('.editor .cm-search')`, { label: 'the search of the text to be closed' })
+  })
+
   test('ink: in a narrow panel the tools have a line of their own, and nothing in the bar is pushed out', async (t) => {
     await showPaper()
     const panel = await script(client, `return document.querySelector('.pdf').getBoundingClientRect().width`)

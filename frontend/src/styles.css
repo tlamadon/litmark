@@ -2093,6 +2093,41 @@ button.tag:hover {
   margin-left: 0.15rem;
 }
 
+/* The line for finding a phrase in the paper, let down by Ctrl-F: what is
+   typed has the room, and what was found is said beside it. */
+.pdf-controls.find-bar {
+  flex: none;
+  background: var(--code-bg);
+}
+
+.pdf-controls.find-bar input {
+  flex: 1 1 8rem;
+  width: auto;
+  min-width: 0;
+  padding: 0 0.45rem;
+  text-align: left;
+  background: var(--panel);
+}
+
+.pdf-controls.find-bar input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.find-says {
+  flex: none;
+  min-width: 4.5rem;
+  padding: 0 0.3rem;
+  color: var(--muted-strong);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-says.none {
+  color: var(--danger);
+}
+
 .pdf-controls button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -2491,6 +2526,98 @@ button.tag:hover {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* The editor's own search, let down over a note or a summary by Ctrl-F: the
+   one the editor comes with, dressed as the rest of the page is. */
+.editor .cm-editor .cm-panels {
+  background: var(--code-bg);
+  color: var(--ink);
+  border-bottom: 1px solid var(--rule);
+  font: 0.84rem/1.4 var(--sans);
+}
+
+.editor .cm-editor .cm-search {
+  padding: 0.4rem 2rem 0.35rem 0.6rem;
+}
+
+.editor .cm-editor .cm-search .cm-textfield {
+  height: var(--control);
+  margin: 0 0.3rem 0.25rem 0;
+  padding: 0 0.45rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.editor .cm-editor .cm-search .cm-textfield:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.editor .cm-editor .cm-search .cm-button {
+  height: var(--control);
+  margin: 0 0.3rem 0.25rem 0;
+  padding: 0 0.55rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.editor .cm-editor .cm-search .cm-button:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.editor .cm-editor .cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-right: 0.6rem;
+  color: var(--muted-strong);
+  font-size: 0.78rem;
+}
+
+.editor .cm-editor .cm-search button[name='close'] {
+  top: 0.35rem;
+  right: 0.5rem;
+  padding: 0 0.3rem;
+  color: var(--muted-strong);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* What a search found: every place in one colour, and the one the view is
+   at in a stronger one with a line round it. Not the colours of the marks,
+   which say where a passage is cited from. */
+.pdf-finds {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pdf-find {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(255, 221, 51, 0.5);
+  mix-blend-mode: multiply;
+}
+
+.pdf-find.current {
+  background: rgba(255, 150, 20, 0.6);
+  box-shadow: 0 0 0 2px rgba(200, 95, 0, 0.9);
+}
+
+@media (prefers-color-scheme: dark) {
+  .pdf-find {
+    mix-blend-mode: normal;
+  }
 }
 
 .pdf-highlight {

@@ -826,6 +826,28 @@ a thumb can press: **✦ Ask**, **Comment**, **Highlight**, and **×** to put it
 away.
 It appears once the selection stops changing, and stays while you scroll.
 
+### Finding a phrase
+
+**Ctrl-F** (Cmd-F on a Mac) finds in what you are working in, over the whole
+of it. A browser's own find sees only what is drawn — the part of a long note
+that is in view, the pages of a paper near the one you are on — so a note and
+a paper each have a find of their own.
+
+- **In a paper**, a line opens under its bar. Type, and every place the
+  phrase is written is marked, on every page; the view goes to the first one
+  at or after the page you are on, and the line says which of how many it is.
+  **Enter** (or Ctrl-G) goes to the next, **Shift-Enter** to the one before,
+  **Esc** puts the search away. It finds the phrase as you read it, whatever
+  its case, across the end of a line, and where the PDF sets *fi* as one
+  letter. Going to the first place is a jump, so **←** takes you back to
+  where you were reading. A paper no text was read from — a scan — says so.
+- **In a note or a summary**, the editor's search opens over it, while you
+  are reading as well as editing; editing, it can replace as well.
+
+Which of the two a Ctrl-F is for is where you are working: where the cursor
+is, else where something is selected, else what the pointer is over. Typing
+in the chat, it is left to the browser.
+
 ### The paper's own links
 
 A paper typeset with links has them here too. Click a citation and you are at

@@ -278,6 +278,55 @@ def locate_quote(
     return Match(status=RESOLVED, rects=rects, quote=page_text[raw_start:raw_end])
 
 
+# How many places a search of one paper marks. Past it the reader is told
+# there are more, and that more of the phrase would narrow them.
+MAX_FOUND = 500
+
+
+def find_in_pages(
+    pages: list[PageExtraction], query: str, *, limit: int = MAX_FOUND
+) -> dict[str, Any]:
+    """Every place a phrase is written in a paper, in the order it is read.
+
+    What the reader's Ctrl-F asks: the phrase as typed, whatever its case,
+    folded as a quotation is (ligatures, a word broken over a line, runs of
+    spaces) so that it is found as it is read and not as the PDF happens to
+    encode it. Each place has the rectangles of its lines, as a reference
+    does, so it is marked on a page that has not been drawn yet as well as on
+    one that has. Matches do not overlap: "aa" is in "aaaa" twice.
+
+    Returns ``matches`` — each a page number and its rectangles — with the
+    ``total`` there are and whether the list was cut short at ``limit``.
+    """
+    needle = normalize_text(query or "").text.strip().lower()
+    matches: list[dict[str, Any]] = []
+    total = 0
+    if needle:
+        for page in pages:
+            if not page.text:
+                continue
+            normalized = normalize_text(page.text)
+            haystack = normalized.lowered
+            start = haystack.find(needle)
+            while start != -1:
+                end = start + len(needle)
+                raw_start = normalized.offsets[start]
+                raw_end = normalized.offsets[end - 1] + 1
+                rects = rects_for_range(page, raw_start, raw_end)
+                # Words with nowhere on the page to be marked are not a place to go to.
+                if rects:
+                    total += 1
+                    if len(matches) < limit:
+                        matches.append(
+                            {
+                                "page_number": page.page_number,
+                                "rects": [[round(v, 5) for v in rect] for rect in rects],
+                            }
+                        )
+                start = haystack.find(needle, end)
+    return {"matches": matches, "total": total, "truncated": total > len(matches)}
+
+
 def _find_all(haystack: str, needle: str) -> list[int]:
     positions: list[int] = []
     start = haystack.find(needle)

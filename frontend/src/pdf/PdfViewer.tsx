@@ -39,7 +39,8 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 // Bundled locally by Vite — nothing is fetched from a CDN at runtime.
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
-import { api, type DocumentRecord } from '../api'
+import { api, type DocumentRecord, type FoundInDocument } from '../api'
+import { asksToFind, findPane } from '../find'
 import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
 import { newStrokeId, type InkTool, type Stroke } from './ink'
 import { BarIcon, BarTitle } from '../PaneHead'
@@ -223,6 +224,18 @@ interface PageSize {
   height: number
 }
 
+/** A place a search found, as its page draws it. */
+interface FoundOnPage {
+  rects: number[][]
+  /** The one the view is at. */
+  current: boolean
+}
+
+const NO_FINDS: readonly FoundOnPage[] = []
+const NO_PLACES: FoundInDocument['matches'] = []
+/** How long the typing has to pause before what is typed is looked for. */
+const FIND_PAUSE_MS = 180
+
 export function PdfViewer(props: PdfViewerProps) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [sizes, setSizes] = useState<PageSize[]>([])
@@ -248,6 +261,16 @@ export function PdfViewer(props: PdfViewerProps) {
   // The eraser has no colour: the swatches go on showing the last tool that has.
   const [drawingTool, setDrawingTool] = useState<InkTool>('pen')
   const ink = useInk(props.document.document_id, props.inkNews ?? null)
+
+  // Finding a phrase in the paper: whether the line for it is out, what is
+  // typed, what the server found for it, and which of those the view is at.
+  const [finding, setFinding] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [found, setFound] = useState<FoundInDocument | null>(null)
+  const [findAt, setFindAt] = useState(0)
+  const [findProblem, setFindProblem] = useState<string | null>(null)
+  const findInput = useRef<HTMLInputElement | null>(null)
+  const root = useRef<HTMLElement | null>(null)
 
   const scroller = useRef<HTMLDivElement | null>(null)
   const pageNodes = useRef<Map<number, HTMLDivElement>>(new Map())
@@ -581,6 +604,135 @@ export function PdfViewer(props: PdfViewerProps) {
     [pdf, scrollToPage],
   )
 
+  // ------------------------------------------------------------------ find
+
+  const places = found?.matches ?? NO_PLACES
+  const currentPageRef = useRef(currentPage)
+  currentPageRef.current = currentPage
+  // Whether this search has taken the reader anywhere yet: the first time it
+  // does is a jump, to be stepped back from; going on from one to the next is not.
+  const findMoved = useRef(false)
+
+  /** Bring a place found to the middle of the view, and make it the one the view is at. */
+  const showPlace = useCallback(
+    (index: number, list: FoundInDocument['matches']): void => {
+      const place = list[index]
+      if (!place) return
+      const first = place.rects[0]
+      if (!findMoved.current) {
+        findMoved.current = true
+        onJump.current?.()
+      }
+      setFindAt(index)
+      scrollToPage(place.page_number, first ? (first[1]! + first[3]!) / 2 : null)
+    },
+    [scrollToPage],
+  )
+
+  // What is typed is looked for once the typing pauses. The paper's whole
+  // text is searched, by the server, which has it: the pages not drawn here
+  // have no text in the window to look through.
+  useEffect(() => {
+    if (!finding) return
+    const query = findQuery.trim()
+    setFindProblem(null)
+    if (!query) {
+      setFound(null)
+      return
+    }
+    let stale = false
+    const timer = window.setTimeout(() => {
+      api.findInDocument(props.document.document_id, query).then(
+        (result) => {
+          if (stale) return
+          setFound(result)
+          // From where the reader is, on: the first on this page or after it.
+          const from = result.matches.findIndex(
+            (place) => place.page_number >= currentPageRef.current,
+          )
+          if (result.matches.length > 0) showPlace(Math.max(from, 0), result.matches)
+          else setFindAt(0)
+        },
+        (error: unknown) => {
+          if (stale) return
+          setFound(null)
+          setFindProblem(error instanceof Error ? error.message : 'The search did not go through.')
+        },
+      )
+    }, FIND_PAUSE_MS)
+    return () => {
+      stale = true
+      window.clearTimeout(timer)
+    }
+  }, [finding, findQuery, props.document.document_id, showPlace])
+
+  const stepFind = (by: 1 | -1): void => {
+    if (places.length === 0) return
+    showPlace((findAt + by + places.length) % places.length, places)
+  }
+  const stepFindRef = useRef(stepFind)
+  stepFindRef.current = stepFind
+
+  const closeFind = useCallback((): void => {
+    setFinding(false)
+    setFound(null)
+    setFindProblem(null)
+    findMoved.current = false
+  }, [])
+  // Another paper is opened without the last one's search.
+  useEffect(() => {
+    closeFind()
+    setFindQuery('')
+  }, [props.document.document_id, closeFind])
+
+  // Ctrl-F, when it is this paper that is being worked in: the line is let
+  // down, or gone back to with what was typed selected, to be typed over.
+  // Ctrl-G goes on to the next place, as it does in a browser.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || findPane() !== root.current) return
+      if (asksToFind(event)) {
+        event.preventDefault()
+        setFinding(true)
+        findMoved.current = false
+        // Once it is drawn, if it was not there.
+        window.setTimeout(() => {
+          findInput.current?.focus()
+          findInput.current?.select()
+        }, 0)
+        return
+      }
+      const next = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'g'
+      if (next && findInput.current) {
+        event.preventDefault()
+        stepFindRef.current(event.shiftKey ? -1 : 1)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const findsByPage = useMemo(() => {
+    const grouped = new Map<number, FoundOnPage[]>()
+    places.forEach((place, index) => {
+      const here = { rects: place.rects, current: index === findAt }
+      const list = grouped.get(place.page_number)
+      if (list) list.push(here)
+      else grouped.set(place.page_number, [here])
+    })
+    return grouped
+  }, [places, findAt])
+
+  const findSays =
+    findProblem ??
+    (found === null
+      ? ''
+      : !found.searchable
+        ? 'No text was read from this paper'
+        : places.length === 0
+          ? 'Not found'
+          : `${findAt + 1} of ${found.truncated ? `the first ${places.length}` : places.length}`)
+
   // ----------------------------------------------------------------- marks
 
   const marksByPage = useMemo(() => {
@@ -774,7 +926,13 @@ export function PdfViewer(props: PdfViewerProps) {
   }, [])
 
   return (
-    <section class={inking ? 'pdf inking' : 'pdf'} aria-label="Source panel">
+    <section
+      class={inking ? 'pdf inking' : 'pdf'}
+      aria-label="Source panel"
+      ref={root}
+      // A Ctrl-F here is for this paper (see `find.ts`).
+      data-find="paper"
+    >
       {props.head}
       {/* One line: what the paper is, where in it, how large, and the way out. */}
       <header class="pdf-bar pdf-controls">
@@ -1061,6 +1219,71 @@ export function PdfViewer(props: PdfViewerProps) {
         </div>
       )}
 
+      {/* Let down by Ctrl-F, on a line of its own like the pen's tools. */}
+      {finding && (
+        <form
+          class="pdf-bar pdf-controls find-bar"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault()
+            stepFind(1)
+          }}
+        >
+          <input
+            ref={findInput}
+            type="search"
+            value={findQuery}
+            placeholder="Find in this paper…"
+            aria-label="Find in this paper"
+            onInput={(event) => setFindQuery((event.target as HTMLInputElement).value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                closeFind()
+              } else if (event.key === 'Enter' && event.shiftKey) {
+                event.preventDefault()
+                stepFind(-1)
+              }
+            }}
+          />
+          <span
+            class={findProblem || (found && places.length === 0) ? 'find-says none' : 'find-says'}
+            role="status"
+          >
+            {findSays}
+          </span>
+          <button
+            type="button"
+            data-action="find-previous"
+            disabled={places.length === 0}
+            title="The one before (Shift-Enter)"
+            aria-label="The one before"
+            onClick={() => stepFind(-1)}
+          >
+            <BarIcon name="previous" />
+          </button>
+          <button
+            type="submit"
+            data-action="find-next"
+            disabled={places.length === 0}
+            title="The next (Enter)"
+            aria-label="The next"
+          >
+            <BarIcon name="next" />
+          </button>
+          <button
+            type="button"
+            class="close"
+            data-action="find-close"
+            title="Put the search away (Esc)"
+            aria-label="Put the search away"
+            onClick={closeFind}
+          >
+            <BarIcon name="close" />
+          </button>
+        </form>
+      )}
+
       {error !== null && <p class="pdf-error">{error}</p>}
       {!pdf && !error && <p class="pdf-loading">Opening the PDF…</p>}
 
@@ -1078,6 +1301,7 @@ export function PdfViewer(props: PdfViewerProps) {
                 scale={scale}
                 active={rendered.has(pageNumber)}
                 marks={marksByPage.get(pageNumber) ?? []}
+                finds={findsByPage.get(pageNumber) ?? NO_FINDS}
                 strokes={strokesByPage.get(pageNumber) ?? NO_STROKES}
                 inkMode={mode}
                 inkColor={inkColor}
@@ -1126,6 +1350,8 @@ interface PdfPageProps {
   scale: number
   active: boolean
   marks: PdfMark[]
+  /** The places on this page that a search found. */
+  finds: readonly FoundOnPage[]
   strokes: Stroke[]
   inkMode: InkMode | null
   inkColor: string
@@ -1339,6 +1565,29 @@ function PdfPage(props: PdfPageProps) {
           }),
         )}
       </div>
+      {/* What a search found here: over the marks, and never in the way of a
+          press. The one the view is at is picked out from the rest. */}
+      {props.finds.length > 0 && (
+        <div class="pdf-finds" aria-hidden="true">
+          {props.finds.map((place, at) =>
+            place.rects.map((rect, index) => {
+              const [x0, y0, x1, y1] = rect as [number, number, number, number]
+              return (
+                <div
+                  key={`${at}-${index}`}
+                  class={place.current ? 'pdf-find current' : 'pdf-find'}
+                  style={{
+                    left: `${x0 * width}px`,
+                    top: `${y0 * height}px`,
+                    width: `${Math.max(1, (x1 - x0) * width)}px`,
+                    height: `${Math.max(1, (y1 - y0) * height)}px`,
+                  }}
+                />
+              )
+            }),
+          )}
+        </div>
+      )}
       {/* Held by the viewer, not by the page: a page let go of far from the
           view comes back with its ink. Not drawn there, where nothing is. */}
       {props.active && (props.strokes.length > 0 || props.inkMode !== null) && (
