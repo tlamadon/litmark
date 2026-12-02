@@ -217,6 +217,7 @@ def test_missing_sdk_is_reported_as_unavailable(services, monkeypatch):
     assert availability.ready is False
     assert availability.installed is False
     assert "pip install" in availability.message
+    assert availability.to_json()["missing"] == "sdk"
 
 
 def test_missing_runtime_is_reported_as_unavailable(services, monkeypatch):
@@ -226,6 +227,7 @@ def test_missing_runtime_is_reported_as_unavailable(services, monkeypatch):
     assert availability.installed is True
     assert availability.authenticated is False
     assert "runtime" in availability.message
+    assert availability.to_json()["missing"] == "runtime"
 
 
 def test_missing_credentials_are_reported_without_printing_them(
@@ -242,6 +244,7 @@ def test_missing_credentials_are_reported_without_printing_them(
     assert availability.authenticated is False
     assert "credentials" in availability.message
     assert "separate from this application" in availability.message
+    assert availability.to_json()["missing"] == "credentials"
 
 
 def test_configured_credentials_are_never_echoed(services, monkeypatch):

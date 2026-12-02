@@ -158,6 +158,10 @@ class Availability:
     authenticated: bool
     message: str
     detail: str | None = None
+    # What stands between the backend and being ready, where something does:
+    # ``sdk``, ``runtime`` or ``credentials``. For what is shown of how to put
+    # it right, which the message says in words and cannot be read from.
+    missing: str | None = None
 
     @property
     def ready(self) -> bool:
@@ -171,6 +175,7 @@ class Availability:
             "ready": self.ready,
             "message": self.message,
             "detail": self.detail,
+            "missing": self.missing,
         }
 
 

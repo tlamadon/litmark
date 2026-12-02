@@ -1125,6 +1125,79 @@ test('the library, what is open, and the panel about it', async (t) => {
   click(root.querySelector('.library [data-show="notes"]'))
   await settle(50)
   assert.deepEqual(cards('note'), [], 'the note is still listed')
+
+  // What there is to set up around the project has a page of its own, a press
+  // from the bar: the page of workspaces is left to the work.
+  click(root.querySelector('.topbar [data-action="home"]'))
+  await settle(250)
+  assert.equal(root.querySelector('.home .setup-item'), null, 'the page of workspaces still lists what is set up')
+  const first = root.querySelector('.home .ws-card:not(.away)').dataset.workspace
+  click(root.querySelector('.topbar [data-action="settings"]'))
+  await settle(250)
+  assert.equal(window.location.pathname, '/settings')
+  assert.equal(root.querySelector('.home'), null)
+  assert.equal(root.querySelector('.settings h2')?.textContent, 'Settings')
+  assert.deepEqual(
+    [...root.querySelectorAll('.settings .setup-item')].map((item) => item.dataset.setup),
+    ['agent', 'skill', 'downloads', 'bookmark', 'mcp', 'storage', 'git'],
+  )
+  // The agent here is ready; and whether it may fetch a paper is set from this page.
+  assert.equal(root.querySelector('.settings .setup-item[data-setup="agent"]').dataset.state, 'on')
+  assert.equal(root.querySelector('.settings [data-action="settings-downloads"]').value, 'ask')
+  // The summarizing skill is said to have been learned from the reader, as
+  // here it has, and is a press away: opened in a workspace — this page is in
+  // none — as the text on show there, not under where something is opened from.
+  const skillCard = root.querySelector('.settings .setup-item[data-setup="skill"]')
+  assert.equal(skillCard.dataset.state, 'on')
+  assert.equal(skillCard.querySelector('h4').getAttribute('title'), 'Learned from you')
+  click(skillCard.querySelector('[data-action="open-skill"]'))
+  await settle(400)
+  assert.equal(window.location.pathname, `/w/${first}`, 'not the workspace worked in latest')
+  assert.equal(root.querySelector('.settings'), null)
+  assert.equal(root.querySelector('.editor-bar .editor-title')?.textContent, 'How papers are summarized')
+  assert.equal(root.querySelector('.library'), null, 'where something is opened from is over the skill')
+  // The way back from the settings is to the page of workspaces.
+  click(root.querySelector('.topbar [data-action="settings"]'))
+  await settle(250)
+  click(root.querySelector('.settings [data-action="settings-back"]'))
+  await settle(250)
+  assert.equal(window.location.pathname, '/')
+  assert.ok(root.querySelector('.home'), 'not the page of workspaces')
+
+  // On that page, over the cards, is a box to find something in. What is
+  // typed narrows the workspaces, the papers and the notes together.
+  const find = root.querySelector('.home [data-action="home-find"]')
+  assert.match(root.querySelector('.home .home-counts').textContent, /^\d+ papers? · \d+ notes?$/)
+  const foundIn = (kind) =>
+    [...root.querySelectorAll(`.home-found [data-found="${kind}"] .found-row strong`)].map((n) => n.textContent)
+  type(find, 'levinsohn')
+  await settle(100)
+  assert.equal(root.querySelector('.home .ws-cards'), null, 'the cards are still under what was found')
+  assert.deepEqual(foundIn('papers'), ['Levinsohn & Petrin (2003)'])
+  assert.deepEqual(foundIn('notes'), [])
+  type(find, 'zzzz')
+  await settle(100)
+  assert.ok(root.querySelector('.home-found .home-none'), 'nothing found is not said')
+  type(find, '')
+  await settle(100)
+  assert.ok(root.querySelector('.home .ws-cards'), 'with nothing typed the cards are not back')
+  // A paper found is opened: where it is open already, or in a new workspace,
+  // as its row says; and it is then what is on screen there.
+  type(find, 'levinsohn')
+  await settle(100)
+  const row = root.querySelector('.home-found [data-found="papers"] li')
+  const where = row.querySelector('.found-where').textContent
+  const before = routes.get('/api/workspaces').workspaces.length
+  click(row.querySelector('.found-row'))
+  await settle(500)
+  assert.match(window.location.pathname, /^\/w\/ws-\d+$/)
+  assert.equal(
+    routes.get('/api/workspaces').workspaces.length,
+    where === 'in a new workspace' ? before + 1 : before,
+    `it said "${where}"`,
+  )
+  assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Levinsohn & Petrin (2003)')
+  assert.equal(root.querySelector('.library'), null, 'where something is opened from is over the paper')
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 

@@ -97,11 +97,13 @@ import {
   opened,
   readView,
   sessionInAddress,
+  SETTINGS_ADDRESS,
   targetKey,
   workspaceInAddress,
   type SessionView,
 } from './Sessions'
-import { Setup } from './Setup'
+import type { HomeLists } from './homeSearch'
+import { Settings } from './Settings'
 import { SessionPanel } from './SessionPanel'
 import { Related, Sidebar, type Subject } from './Sidebar'
 import { UNTAGGED } from './Tags'
@@ -279,6 +281,14 @@ export function App() {
   // Whether the first of everything has been read: until then there is no
   // telling a project with no workspace from one not yet heard of.
   const [started, setStarted] = useState(false)
+  // With no workspace on screen: whether it is the settings that are, at
+  // their own address, and not the page of workspaces.
+  const [settings, setSettings] = useState(() => window.location.pathname === SETTINGS_ADDRESS)
+  // Something to open in the workspace being gone to, asked for from the page
+  // of workspaces: opened once that workspace is on screen (see `openFromHome`).
+  const pendingOpen = useRef<
+    { kind: 'skill' } | { kind: 'paper'; id: string } | { kind: 'note'; id: string } | null
+  >(null)
   // Conversations that finished a run while another was on screen.
   const [unread, setUnread] = useState<ReadonlySet<string>>(new Set())
   const unreadRef = useRef(unread)
@@ -709,6 +719,7 @@ export function App() {
         )
         if (answered) setPhoneTab('chat')
         else setPhoneTab(phoneTabs.current.get(id) ?? null)
+        setSettings(false)
         setWorkspaceId(id)
         workspaceRef.current = id
         const view = stateRef.current
@@ -751,6 +762,7 @@ export function App() {
       flushView()
       if (leaving) phoneTabs.current.set(leaving, phoneTabRef.current)
       restoredFor.current = null
+      setSettings(false)
       setWorkspaceId(null)
       workspaceRef.current = null
       setConversationId(null)
@@ -804,7 +816,10 @@ export function App() {
         } catch {
           /* the page of workspaces says there is none, and has the way to make one */
         }
-      } else if (window.location.pathname !== HOME_ADDRESS) {
+      } else if (
+        window.location.pathname !== HOME_ADDRESS &&
+        window.location.pathname !== SETTINGS_ADDRESS
+      ) {
         // An address that names nothing any more: the page of workspaces.
         window.history.replaceState(null, '', HOME_ADDRESS)
       }
@@ -1260,6 +1275,40 @@ export function App() {
   )
 
   /**
+   * Open something asked for from the page of workspaces, or from the
+   * settings: a paper or a note found there, or the summarizing skill. It is
+   * read in a workspace and those pages are in none, so it is opened in the
+   * one named — or, with none named, in a new one — as what is on show there.
+   *
+   * Not at once: the workspace is gone to first, and what was asked for is
+   * opened once it is on screen (the effect below), when what the workspace
+   * itself had open has been put back and can be stepped back to.
+   */
+  const openFromHome = useCallback(
+    (what: NonNullable<typeof pendingOpen.current>, workspace: string | null): void => {
+      pendingOpen.current = what
+      if (workspace) {
+        openWorkspace(workspace)
+        return
+      }
+      newWorkspace().catch((error: unknown) => {
+        pendingOpen.current = null
+        setInsertNotice(error instanceof Error ? error.message : String(error))
+      })
+    },
+    [openWorkspace, newWorkspace],
+  )
+
+  /** The settings: a page of their own, in no workspace. */
+  const goSettings = useCallback((): void => {
+    if (workspaceRef.current) goHome('keep')
+    setSettings(true)
+    if (window.location.pathname !== SETTINGS_ADDRESS) {
+      window.history.pushState(null, '', SETTINGS_ADDRESS)
+    }
+  }, [goHome])
+
+  /**
    * Keep what the reader said of a passage of a paper. It goes into the
    * paper's summary, under Comments, with a reference to the passage — so the
    * passage is marked on the page like any that is cited.
@@ -1633,6 +1682,18 @@ export function App() {
     pendingLibrary.current = null
   }, [target, gotoNonce])
 
+  // What was asked for from the page of workspaces, opened now that the
+  // workspace it was asked for in is the one on screen. After the effect
+  // above, so that where something is opened from is put away by it.
+  useEffect(() => {
+    const what = pendingOpen.current
+    if (!what || !workspaceId) return
+    pendingOpen.current = null
+    if (what.kind === 'paper') openPaper(what.id)
+    else if (what.kind === 'note') openText({ kind: 'note', noteId: what.id }, true)
+    else openText({ kind: 'skill' }, true)
+  }, [workspaceId])
+
   // What is on screen, as it is kept for the session.
   const view = useMemo<SessionView>(
     () => ({
@@ -1698,6 +1759,13 @@ export function App() {
   // page that lists them.
   useEffect(() => {
     const onPop = (): void => {
+      // The settings have an address too, and are in no workspace.
+      if (window.location.pathname === SETTINGS_ADDRESS) {
+        if (workspaceRef.current) goHome('keep')
+        setSettings(true)
+        return
+      }
+      setSettings(false)
       const id = workspaceInAddress(window.location.pathname)
       if (id === workspaceRef.current) return
       if (id && workspacesRef.current.some((w) => w.workspace_id === id)) openWorkspace(id, 'keep')
@@ -1995,6 +2063,39 @@ export function App() {
         nameOf(state.documents.find((d) => d.document_id === documentId)) ?? null,
     })
 
+  /** What the page of workspaces finds things in: by what each is called. */
+  const homeLists: HomeLists = {
+    workspaces: workspaces.map((workspace) => {
+      const seen = seenIn(workspace)
+      const notes = seen.texts.flatMap((text) => (text.kind === 'note' ? [text.noteId] : []))
+      // Everything open in it, by name; what is no longer in the project is not named.
+      const named = [
+        ...notes.map((noteId) => notesById.get(noteId)?.title ?? null),
+        ...seen.papers.map(
+          (documentId) => nameOf(state.documents.find((d) => d.document_id === documentId)) ?? null,
+        ),
+      ].filter((name): name is string => name !== null)
+      return {
+        id: workspace.workspace_id,
+        label: workspaceLabel(workspace),
+        closed: Boolean(workspace.closed),
+        papers: seen.papers,
+        notes,
+        holds: named,
+      }
+    }),
+    papers: state.documents.map((document) => ({
+      id: document.document_id,
+      name: nameOf(document) ?? document.display_title,
+      title: document.display_title,
+      authors: document.authors,
+      year: document.year,
+      tags: document.tags,
+      filename: document.original_filename,
+    })),
+    notes: state.notes.map((note) => ({ id: note.note_id, title: note.title })),
+  }
+
   /** What its card says of a workspace. */
   const factsOf = (workspace: WorkspaceSummary): WorkspaceFacts => {
     const own = conversationsOf(conversations, workspace.workspace_id)
@@ -2225,10 +2326,28 @@ export function App() {
       }}
     />
   )
+  // Said only when it is not ready, and a press away from what puts it right.
   const agentBadge = !state.agent.ready && (
-    <span class="badge" title={state.agent.message}>
+    <button
+      type="button"
+      class="badge"
+      data-action="agent-settings"
+      title={`${state.agent.message} — see the settings`}
+      onClick={goSettings}
+    >
       Agent not configured
-    </span>
+    </button>
+  )
+  const settingsLink = (
+    <button
+      type="button"
+      class="ghost settings-link"
+      data-action="settings"
+      title="What there is to set up around this project: the agent, sync, storage, the bookmark"
+      onClick={goSettings}
+    >
+      Settings
+    </button>
   )
   const signOut = state.auth?.password && (
     <button
@@ -2401,6 +2520,7 @@ export function App() {
           {!connected && <span class="badge warn">Reconnecting…</span>}
           {!widths.phone && syncStatus}
           {!widths.phone && agentBadge}
+          {!widths.phone && settingsLink}
           {!widths.phone && signOut}
           <Version connected={connected} />
         </header>
@@ -2412,7 +2532,31 @@ export function App() {
             </button>
           </div>
         )}
-        {started ? (
+        {started && settings ? (
+          <Settings
+            project={state.project}
+            agent={state.agent}
+            mcp={state.mcp?.enabled ?? null}
+            sync={sync}
+            downloads={state.settings?.downloads ?? 'ask'}
+            onDownloads={(mode) => {
+              // The server announces the change, and the state is read again.
+              void api.setDownloads(mode).catch((error: unknown) => {
+                setInsertNotice(error instanceof Error ? error.message : String(error))
+              })
+            }}
+            // In the workspace worked in latest; in a new one where there is none.
+            onOpenSkill={() =>
+              openFromHome(
+                { kind: 'skill' },
+                workspacesRef.current.find((workspace) => !workspace.closed)?.workspace_id ?? null,
+              )
+            }
+            onBack={() => goHome()}
+            version={<Version connected={connected} />}
+            signOut={signOut || null}
+          />
+        ) : started ? (
           <Home
             project={state.project}
             workspaces={workspaces}
@@ -2427,13 +2571,18 @@ export function App() {
             onRename={renameWorkspace}
             onPutAway={(id, away) => void putAwayWorkspace(id, away)}
             onDelete={deleteWorkspace}
-            setup={<Setup root={state.project.root} mcp={state.mcp?.enabled ?? null} sync={sync} />}
+            lists={homeLists}
+            onOpenPaper={(documentId, workspace) =>
+              openFromHome({ kind: 'paper', id: documentId }, workspace)
+            }
+            onOpenNote={(noteId, workspace) => openFromHome({ kind: 'note', id: noteId }, workspace)}
             // What is about the project and this window, where the bar has no room for it.
             foot={
               widths.phone ? (
                 <>
                   {syncStatus}
                   {agentBadge}
+                  {settingsLink}
                   {signOut}
                 </>
               ) : undefined
@@ -2533,6 +2682,7 @@ export function App() {
         {!connected && <span class="badge warn">Reconnecting…</span>}
         {syncStatus}
         {agentBadge}
+        {settingsLink}
         {signOut}
         <Version connected={connected} />
       </header>

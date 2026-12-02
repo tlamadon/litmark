@@ -184,17 +184,51 @@ Workspaces share one library: the same papers, notes and summarizing skill.
 A project used before there were workspaces has one made for each of its
 sessions the first time it is opened.
 
-At the foot of that page, under **Set up**, are four things around the project
-that none of the work needs but each adds something: the **bookmark** that
-sends a paper in from its own page, **MCP** for sessions elsewhere, **paper
-storage**, and **git sync**. Each has a mark for where it stands — filled when
-it is in place, a ring when it is not, half when only part of it is (a
-repository with no remote), red when it is set up and not working — and
-opens on what to do about it: the lines to type or to put in `project.toml`,
-with this project's folder and this server's address filled in. They are set
-from outside the page (a bookmarks bar, the server's environment, the project
-file, a terminal), so it shows how rather than doing it. Whether the bookmark
-was taken is only what this browser remembers of your dragging it.
+Over the cards is a box to find something in. Type, and the workspaces, the
+papers and the notes are narrowed together: a workspace by its name and by
+what is open in it, a paper by its title, authors, year and tags, a note by its
+title. A workspace found is gone to. A paper or a note found is opened where it
+is open already — its row says in which workspace — or in a new one, and where
+it is open already a new workspace is still a press away. **Enter** takes the
+first thing found; **Esc** clears the box. Beside the box is how many papers and
+notes the project has. It finds things by what they are called: what the papers
+say is searched from inside a workspace.
+
+## Settings
+
+**Settings**, in the bar, is a page of its own (`/settings`) for what there is
+to set up around the project. Reading and writing need none of it. Each thing
+has a mark for where it stands — filled when it is in place, a ring when it is
+not, half when only part of it is (a repository with no remote), red when it is
+set up and not working — and under it how it is set: the lines to type or to
+put in `project.toml`, with this project's folder and this server's address
+filled in. Most are set from outside the page (a bookmarks bar, the server's
+environment, the project file, a terminal), so it shows how rather than doing
+it.
+
+- **The agent** is what answers questions and writes summaries. The page says
+  whether it is ready, and if it is not, which of three things it lacks and
+  what puts that right: the agent's part of Litmark
+  (`pip install 'litmark[claude]'`), the `claude` program it runs, or a
+  credential. A credential goes in the server's environment, never in the
+  project: `ANTHROPIC_API_KEY`, or — to use a Claude subscription where no
+  browser can sign in, as in a container — `CLAUDE_CODE_OAUTH_TOKEN`, the token
+  `claude setup-token` prints. A credential is seen to be there, not tried: one
+  that is refused shows when something is asked. When the agent is not ready
+  the bar says so, and that is a way to this page.
+- **The summarizing skill**: how papers are summarized, which the agent learns
+  from you. Its mark is filled once it has learned something and a ring while
+  it is still the one every project starts with. **Open the skill** shows it,
+  to be read and changed, in the workspace you worked in latest (a new one
+  where there is none): a text is read in a workspace, and this page is in none.
+- **Papers from the web**: whether the agent may fetch a paper you give it the
+  address of — ask each time, always, or never. This one is set here.
+- **The bookmark** that sends a paper in from its own page. Whether it was
+  taken is only what this browser remembers of your dragging it.
+- **MCP** for sessions elsewhere, **paper storage**, and **git sync**.
+
+Under them are the project's folder, the version, and where there is a
+password, the way to sign out.
 
 ## Conversations
 

@@ -1,7 +1,8 @@
 /**
  * What there is to set up around a project, and where each stands: the
- * bookmark that sends a paper in, the door for sessions elsewhere (MCP), the
- * store the papers are kept in, and the git remote the text is published to.
+ * agent that answers and summarizes, the bookmark that sends a paper in, the
+ * door for sessions elsewhere (MCP), the store the papers are kept in, the
+ * git remote the text is published to, and the skill the agent summarizes by.
  *
  * None of them is needed to read and write here, so none is asked for; they
  * are listed at the foot of the page of workspaces, each with whether it is
@@ -18,16 +19,23 @@ import type { SyncState } from './api'
 export type SetupState = 'on' | 'off' | 'partial' | 'problem'
 
 export interface SetupItem {
-  key: 'bookmark' | 'mcp' | 'storage' | 'git'
+  key: 'agent' | 'bookmark' | 'mcp' | 'storage' | 'git' | 'skill'
   name: string
   state: SetupState
+  /**
+   * What the mark means for this one, where it is not "set up" or "not": a
+   * skill that is still the one every project starts with is not missing.
+   */
+  marked?: string
   /** Where it stands, in a line. */
   says: string
   /** What to do about it, in a sentence; with `code`, the lines to do it with. */
   how: string
   code?: string
-  /** A page to go to for it. */
+  /** A page to go to for it: one of this application's, or one elsewhere. */
   link?: { href: string; label: string }
+  /** Something of the project's to open for it, in a workspace. */
+  open?: { what: 'skill'; label: string }
 }
 
 export interface SetupFacts {
@@ -41,6 +49,101 @@ export interface SetupFacts {
   mcp: boolean | null
   /** Null until the server has said where sync stands. */
   sync: SyncState | null
+  /** The summarizing skill, as far as is known: whether it is still the one a project starts with. */
+  skill?: { customised: boolean } | null
+  /** The agent, as the server finds it: whether it is ready, and if not, what it lacks. */
+  agent?: {
+    backend: string
+    ready: boolean
+    message: string
+    missing?: 'sdk' | 'runtime' | 'credentials' | null
+  } | null
+}
+
+/** Where the agent's own documentation is. */
+const AGENT_DOCS = 'https://code.claude.com/docs/en/agent-sdk/python'
+
+/**
+ * The agent: what answers questions and writes summaries. Reading and writing
+ * need none, so the application runs without; and what it lacks is one of
+ * three things, each put right somewhere else — where the server is
+ * installed, or in its environment.
+ */
+function agentItem(agent: SetupFacts['agent'], root: string): SetupItem {
+  const name = 'Agent'
+  if (!agent) {
+    return {
+      key: 'agent',
+      name,
+      state: 'off',
+      says: 'Not known yet',
+      how: 'What the server says of its agent has not arrived.',
+    }
+  }
+  if (agent.ready) {
+    const standIn = agent.backend === 'fake'
+    return {
+      key: 'agent',
+      name,
+      state: 'on',
+      marked: standIn ? 'A stand-in' : undefined,
+      says: standIn
+        ? 'A stand-in that answers by rote, for trying the application out'
+        : 'Ready: it answers questions and summarizes the papers you import',
+      how: standIn
+        ? 'The server was started with the stand-in (`--backend fake`). Start it without that to use Claude.'
+        : 'It answers with the credential in the server’s environment, which is seen to be there and not tried: one that is refused shows when something is asked.',
+    }
+  }
+  if (agent.missing === 'sdk') {
+    return {
+      key: 'agent',
+      name,
+      state: 'off',
+      says: 'Not installed: nothing is answered, and no paper is summarized',
+      how: 'Install the agent’s part of Litmark where the server runs, and start it again. The container image has it.',
+      code: `pip install 'litmark[claude]'`,
+      link: { href: AGENT_DOCS, label: 'About the Claude Agent SDK' },
+    }
+  }
+  if (agent.missing === 'runtime') {
+    return {
+      key: 'agent',
+      name,
+      state: 'partial',
+      says: 'Installed, but the `claude` program it runs was not found',
+      how: 'Install Claude Code where the server runs, so that `claude` is on its PATH, and start it again.',
+      link: { href: AGENT_DOCS, label: 'About the Claude Agent SDK' },
+    }
+  }
+  if (agent.missing === 'credentials') {
+    return {
+      key: 'agent',
+      name,
+      state: 'partial',
+      says: 'Installed, with no credential to answer with',
+      how: 'Give the server one in its environment and start it again. An API key; or, to use a Claude subscription where no browser can sign in — a container — the token that `claude setup-token` prints. It is never kept in the project.',
+      code:
+        '# an API key\n' +
+        'export ANTHROPIC_API_KEY=…\n' +
+        '# or a subscription: run this where there is a browser,\n' +
+        '# and give the server what it prints\n' +
+        'claude setup-token\n' +
+        'export CLAUDE_CODE_OAUTH_TOKEN=…\n' +
+        '\n' +
+        `litmark serve ${root}`,
+      link: { href: AGENT_DOCS, label: 'About the Claude Agent SDK' },
+    }
+  }
+  // Not ready for a reason this page has no remedy for: said as the server says it.
+  return {
+    key: 'agent',
+    name,
+    state: 'problem',
+    says: agent.message,
+    how: '`litmark doctor` says more, where the server runs.',
+    code: `litmark doctor ${root}`,
+  }
 }
 
 /** Remembered in the browser, since only the browser knows its bookmarks. */
@@ -157,5 +260,21 @@ export function setupItems(facts: SetupFacts): SetupItem[] {
               : 'Litmark commits and exchanges by itself once edits have settled.',
           }
 
-  return [bookmark, mcp, storage, git]
+  // Not something to set up so much as something to know is there: how
+  // papers are summarized, which the agent learns from the reader and the
+  // reader can read and change. One for now; it is listed as the others are.
+  const learned = facts.skill?.customised === true
+  const skill: SetupItem = {
+    key: 'skill',
+    name: 'Summarizing skill',
+    state: learned ? 'on' : 'off',
+    marked: learned ? 'Learned from you' : 'The one every project starts with',
+    says: learned
+      ? 'How you want papers summarized, as learned from you'
+      : 'How papers are summarized: still the one every project starts with',
+    how: 'The agent reads it before every summary, and writes down in it what you tell it about how you want them. It is yours to read and to change.',
+    open: { what: 'skill', label: 'Open the skill' },
+  }
+
+  return [agentItem(facts.agent, root), bookmark, mcp, storage, git, skill]
 }

@@ -190,6 +190,8 @@ export interface AgentStatus {
   ready: boolean
   message: string
   detail: string | null
+  /** What stands between the agent and being ready, where something does. */
+  missing?: 'sdk' | 'runtime' | 'credentials' | null
   /** Models a session may pick by name; any other can be typed. */
   models?: string[]
   /** Effort levels a session may pick. */

@@ -159,6 +159,9 @@ export const addressOf = (workspaceId: string): string => `/w/${workspaceId}`
 /** The page that lists the workspaces. */
 export const HOME_ADDRESS = '/'
 
+/** The page of what there is to set up around the project. */
+export const SETTINGS_ADDRESS = '/settings'
+
 /** The conversations had in a workspace, in the order they are given: the latest used first. */
 export function conversationsOf(
   conversations: readonly ConversationSummary[],

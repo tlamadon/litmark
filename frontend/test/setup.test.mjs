@@ -22,8 +22,76 @@ const facts = (over = {}) => ({
 })
 const byKey = (items) => Object.fromEntries(items.map((item) => [item.key, item]))
 
-test('the four, in the order they are listed', () => {
-  assert.deepEqual(setupItems(facts()).map((item) => item.key), ['bookmark', 'mcp', 'storage', 'git'])
+test('what is listed, in the order it is listed', () => {
+  assert.deepEqual(
+    setupItems(facts()).map((item) => item.key),
+    ['agent', 'bookmark', 'mcp', 'storage', 'git', 'skill'],
+  )
+})
+
+test('the agent: ready, or what it lacks and what puts that right', () => {
+  const agent = (over) =>
+    byKey(setupItems(facts({ agent: { backend: 'claude', ready: false, message: 'said by the server', ...over } }))).agent
+
+  const ready = agent({ ready: true })
+  assert.equal(ready.state, 'on')
+  assert.match(ready.says, /^Ready/)
+  // Seen to be there, not tried: the page does not claim the credential works.
+  assert.match(ready.how, /not tried/)
+  assert.equal(ready.code, undefined)
+
+  const standIn = agent({ ready: true, backend: 'fake' })
+  assert.equal(standIn.state, 'on')
+  assert.equal(standIn.marked, 'A stand-in')
+  assert.match(standIn.says, /stand-in/)
+
+  const none = agent({ missing: 'sdk' })
+  assert.equal(none.state, 'off')
+  assert.equal(none.code, "pip install 'litmark[claude]'")
+
+  const noRuntime = agent({ missing: 'runtime' })
+  assert.equal(noRuntime.state, 'partial')
+  assert.match(noRuntime.how, /Claude Code/)
+  // Nothing to type that this page can vouch for: where to read about it instead.
+  assert.equal(noRuntime.code, undefined)
+  assert.match(noRuntime.link.href, /^https:\/\/code\.claude\.com\//)
+
+  const noCredential = agent({ missing: 'credentials' })
+  assert.equal(noCredential.state, 'partial')
+  // Both ways in, as the server looks for them, and the server started again.
+  assert.match(noCredential.code, /export ANTHROPIC_API_KEY=…/)
+  assert.match(noCredential.code, /claude setup-token\nexport CLAUDE_CODE_OAUTH_TOKEN=…/)
+  assert.match(noCredential.code, /litmark serve \/srv\/research$/)
+  assert.match(noCredential.how, /never kept in the project/)
+  // No credential is ever on the page: only where one goes.
+  assert.ok(!/sk-ant/.test(JSON.stringify(noCredential)))
+
+  // Not ready for a reason there is no remedy here for: as the server says it.
+  const other = agent({})
+  assert.equal(other.state, 'problem')
+  assert.equal(other.says, 'said by the server')
+  assert.match(other.code, /^litmark doctor /)
+
+  // Before the server has said anything, nothing is claimed.
+  assert.equal(byKey(setupItems(facts())).agent.state, 'off')
+})
+
+test('the summarizing skill is there to be opened, and says whether it is still the first one', () => {
+  for (const known of [undefined, null, { customised: false }]) {
+    const item = byKey(setupItems(facts({ skill: known }))).skill
+    assert.equal(item.state, 'off')
+    // Not "not set up": every project has one, and summaries are written by it.
+    assert.equal(item.marked, 'The one every project starts with')
+    assert.deepEqual(item.open, { what: 'skill', label: 'Open the skill' })
+  }
+  const learned = byKey(setupItems(facts({ skill: { customised: true } }))).skill
+  assert.equal(learned.state, 'on')
+  assert.equal(learned.marked, 'Learned from you')
+  assert.match(learned.says, /learned from you/)
+  assert.deepEqual(learned.open, { what: 'skill', label: 'Open the skill' })
+  // Opened in the application, not at an address or by typing something.
+  assert.equal(learned.link, undefined)
+  assert.equal(learned.code, undefined)
 })
 
 test('with nothing set up, each says so and says how', () => {
@@ -31,6 +99,8 @@ test('with nothing set up, each says so and says how', () => {
   for (const item of Object.values(items)) {
     assert.equal(item.state, 'off', item.key)
     assert.ok(item.says && item.how, item.key)
+    // Only the skill's mark means something other than "not set up".
+    assert.equal(item.marked !== undefined, item.key === 'skill', item.key)
   }
   assert.deepEqual(items.bookmark.link, { href: '/add', label: 'Get the bookmark' })
   assert.match(items.mcp.code, /LITMARK_MCP_TOKEN=.*\nlitmark serve \/srv\/research$/)

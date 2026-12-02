@@ -5765,20 +5765,152 @@ button.import.filters.on {
   margin-top: auto;
 }
 
-/* What there is to set up around the project: at the foot of the page, under
-   the workspaces however few they are. Four of them, side by side where
-   there is room; each opens on what to do about it. */
-.setup {
-  margin-top: auto;
-  padding-top: 1rem;
+/* Finding something from the page of workspaces: a box over the cards, with
+   how much there is to find beside it, and under it what was found. */
+.home-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+}
+
+.home-find input {
+  flex: 1 1 18rem;
+  min-width: 0;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 1rem;
+}
+
+.home-find input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.home-counts {
+  flex: none;
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+.home-found {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.home-found h3 {
+  margin: 0 0 0.35rem;
+  font-weight: 600;
+}
+
+.home-none,
+.found-more {
+  margin: 0.3rem 0 0;
+  font-size: 0.86rem;
+}
+
+.found-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.found-list > li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-right: 0.7rem;
+}
+
+.found-list > li + li {
   border-top: 1px solid var(--rule);
 }
 
-.setup + .home-foot {
-  margin-top: 0;
+/* A row is pressed whole: its name, what it is, and where it will open. */
+.found-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.7rem;
+  padding: 0.5rem 0 0.5rem 0.8rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
 }
 
-.setup h3 {
+.found-row:hover strong,
+.found-row:focus-visible strong {
+  color: var(--accent);
+}
+
+.found-row strong {
+  font-weight: 600;
+}
+
+.found-about {
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-size: 0.84rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.found-where {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted-strong);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.found-fresh {
+  flex: none;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* The settings: a page of their own, a column of what there is to set up,
+   each with a mark for where it stands and, under it, how it is set. */
+.settings {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+  padding: 1.6rem max(1.1rem, calc((100% - 66rem) / 2)) 2.5rem;
+}
+
+.settings-head h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.settings-head p {
+  margin: 0.2rem 0 0;
+}
+
+.settings-head > .link {
+  margin-bottom: 0.7rem;
+  font-size: 0.86rem;
+}
+
+.settings h3 {
   margin: 0 0 0.6rem;
   font-weight: 600;
 }
@@ -5788,41 +5920,34 @@ button.import.filters.on {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  /* As many across as there is room for, one alone no wider than the rest. */
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
   align-items: start;
-  gap: 0.6rem;
+  gap: 0.7rem;
 }
 
 .setup-item {
+  min-width: 0;
+  padding: 0.75rem 0.9rem 0.85rem;
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--panel);
-  min-width: 0;
 }
 
-.setup-item summary {
-  display: grid;
-  grid-template-columns: auto 1fr;
+.setup-item h4 {
+  display: flex;
   align-items: center;
-  gap: 0.1rem 0.5rem;
-  padding: 0.55rem 0.7rem;
-  cursor: pointer;
-  list-style: none;
-}
-
-.setup-item summary::-webkit-details-marker {
-  display: none;
-}
-
-.setup-name {
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.95rem;
   font-weight: 600;
-  font-size: 0.92rem;
 }
 
 .setup-says {
-  grid-column: 2;
-  font-size: 0.8rem;
-  line-height: 1.35;
+  margin: 0.15rem 0 0.55rem;
+  color: var(--muted-strong);
+  font-size: 0.84rem;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
@@ -5830,6 +5955,7 @@ button.import.filters.on {
    a ring when not, half of one, and the colour of a warning when it is set
    up and not working. */
 .setup-mark {
+  flex: none;
   width: 0.62rem;
   height: 0.62rem;
   border-radius: 50%;
@@ -5857,7 +5983,6 @@ button.import.filters.on {
 }
 
 .setup-how {
-  padding: 0 0.7rem 0.7rem;
   font-size: 0.84rem;
   line-height: 1.45;
 }
@@ -5866,8 +5991,18 @@ button.import.filters.on {
   margin: 0 0 0.5rem;
 }
 
-.setup-how p:last-child {
+.setup-how > :last-child {
   margin-bottom: 0;
+}
+
+.setup-how a {
+  color: var(--accent);
+}
+
+.setup-how code,
+.setup-says code,
+.settings-facts code {
+  font: 0.92em var(--mono);
 }
 
 .setup-how pre {
@@ -5879,6 +6014,51 @@ button.import.filters.on {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: all;
+}
+
+.setup-how select {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  font: inherit;
+}
+
+.settings-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1.2rem;
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.settings-facts dt {
+  color: var(--muted-strong);
+}
+
+.settings-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The way to the settings, and the word that the agent is not ready, which
+   is a way there too: quiet things in the bar, pressed like its others. */
+.topbar .settings-link {
+  font-size: 0.86rem;
+  color: var(--muted-strong);
+}
+
+button.badge {
+  background: none;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+button.badge:hover {
+  border-color: var(--accent);
+  color: var(--ink);
 }
 
 /* Said to a screen reader, not shown. */

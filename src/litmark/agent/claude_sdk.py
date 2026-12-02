@@ -153,6 +153,7 @@ class ClaudeAgentBackend(AgentBackend):
                     "pip install 'litmark[claude]'"
                 ),
                 detail=error,
+                missing="sdk",
             )
 
         runtime = _runtime_path()
@@ -165,6 +166,7 @@ class ClaudeAgentBackend(AgentBackend):
                     "The Claude Agent SDK is installed but its `claude` runtime was "
                     "not found on PATH. Install Claude Code, or set cli_path."
                 ),
+                missing="runtime",
             )
 
         # Credentials are checked by presence only; never read or printed.
@@ -183,6 +185,7 @@ class ClaudeAgentBackend(AgentBackend):
                     "sign in with the Claude CLI. Provider access and billing are "
                     "separate from this application."
                 ),
+                missing="credentials",
             )
         return Availability(
             backend=self.name,

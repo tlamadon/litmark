@@ -7,13 +7,19 @@
  * listed here as cards, the one worked in latest first; one is opened, and is
  * then the whole of the window until the way home is taken. So the workspace
  * costs the work no room: there is no row of them to keep on screen.
+ *
+ * Over the cards is a box to find something in: a workspace to go back to, or
+ * a paper or a note to begin from, which is opened in the workspace that has
+ * it open already or in a new one (`homeSearch.ts`).
  */
 
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 
 import type { WorkspaceSummary } from './api'
 import { ago } from './chat/ConversationMenu'
+import { searchHome, type Found, type HomeFound, type HomeLists } from './homeSearch'
+import { touchFirst } from './touch'
 import type { ChatSign } from './phonePanes'
 import { addressOf, SessionName } from './Sessions'
 
@@ -42,8 +48,11 @@ export interface HomeProps {
   onPutAway: (id: string, away: boolean) => void
   /** Forget a workspace. Its conversations are kept. */
   onDelete: (id: string) => Promise<void>
-  /** What there is to set up around the project, and where each stands. */
-  setup?: ComponentChildren
+  /** What there is to find from here: the workspaces, the papers and the notes, by what they are called. */
+  lists: HomeLists
+  /** Open a paper or a note: in the workspace named, or in a new one. */
+  onOpenPaper: (documentId: string, workspaceId: string | null) => void
+  onOpenNote: (noteId: string, workspaceId: string | null) => void
   /** What is about the project and this window, where the top bar has no room for it. */
   foot?: ComponentChildren
 }
@@ -54,9 +63,33 @@ const SIGNS: Record<Exclude<ChatSign, null>, string> = {
   failed: 'the last run failed',
 }
 
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
 export function Home(props: HomeProps) {
   const open = props.workspaces.filter((workspace) => !workspace.closed)
   const away = props.workspaces.filter((workspace) => workspace.closed)
+  const [query, setQuery] = useState('')
+  const found = searchHome(query, props.lists)
+  const find = useRef<HTMLInputElement | null>(null)
+  // The box is where a window starts: typing goes there. Not by touch, where
+  // it would bring the keyboard up over the page before anything was asked.
+  useEffect(() => {
+    if (!touchFirst()) find.current?.focus()
+  }, [])
+
+  /** What pressing a paper or a note found does: where it is open already, else a new workspace. */
+  const openPaper = (one: Found<{ id: string }>, fresh = false): void =>
+    props.onOpenPaper(one.item.id, fresh ? null : (one.openIn[0]?.id ?? null))
+  const openNote = (one: Found<{ id: string }>, fresh = false): void =>
+    props.onOpenNote(one.item.id, fresh ? null : (one.openIn[0]?.id ?? null))
+  /** Enter takes the first thing found, as a press on it would. */
+  const takeFirst = (): void => {
+    if (!found) return
+    if (found.workspaces[0]) props.onOpen(found.workspaces[0].id)
+    else if (found.papers[0]) openPaper(found.papers[0])
+    else if (found.notes[0]) openNote(found.notes[0])
+  }
+
   return (
     <main class="home" aria-label="Workspaces">
       <div class="home-head">
@@ -76,7 +109,39 @@ export function Home(props: HomeProps) {
         </button>
       </div>
 
-      {open.length === 0 ? (
+      <div class="home-find">
+        <input
+          ref={find}
+          type="search"
+          value={query}
+          placeholder="Find a workspace, a paper or a note…"
+          aria-label="Find a workspace, a paper or a note"
+          data-action="home-find"
+          onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              takeFirst()
+            } else if (event.key === 'Escape' && query) {
+              event.preventDefault()
+              setQuery('')
+            }
+          }}
+        />
+        <span class="muted home-counts">
+          {count(props.lists.papers.length, 'paper', 'papers')} ·{' '}
+          {count(props.lists.notes.length, 'note', 'notes')}
+        </span>
+      </div>
+
+      {found ? (
+        <HomeResults
+          found={found}
+          onOpenWorkspace={props.onOpen}
+          onOpenPaper={openPaper}
+          onOpenNote={openNote}
+        />
+      ) : open.length === 0 ? (
         <div class="home-empty">
           <p>No workspace yet.</p>
           <p class="muted">
@@ -92,7 +157,7 @@ export function Home(props: HomeProps) {
         </ul>
       )}
 
-      {away.length > 0 && (
+      {!found && away.length > 0 && (
         <details class="home-away">
           <summary>Put away · {away.length}</summary>
           <ul class="ws-cards">
@@ -103,9 +168,127 @@ export function Home(props: HomeProps) {
         </details>
       )}
 
-      {props.setup}
       {props.foot && <footer class="sheet-foot home-foot">{props.foot}</footer>}
     </main>
+  )
+}
+
+/**
+ * What was found for what is typed, in three lists. A workspace is gone to.
+ * A paper or a note is opened where it is open already — said at the end of
+ * its row — or in a new workspace; where it is open already, a new workspace
+ * is still a press away.
+ */
+function HomeResults(props: {
+  found: HomeFound
+  onOpenWorkspace: (id: string) => void
+  onOpenPaper: (one: HomeFound['papers'][number], fresh?: boolean) => void
+  onOpenNote: (one: HomeFound['notes'][number], fresh?: boolean) => void
+}) {
+  const { found } = props
+  const none = found.workspaces.length + found.papers.length + found.notes.length === 0
+  const where = (openIn: { label: string }[]): string =>
+    openIn[0] ? `in ${openIn[0].label}` : 'in a new workspace'
+  return (
+    <div class="home-found" aria-live="polite">
+      {none && (
+        <p class="muted home-none">
+          Nothing here is called that. What the papers say is searched from inside a workspace.
+        </p>
+      )}
+      {found.workspaces.length > 0 && (
+        <section data-found="workspaces">
+          <h3 class="menu-kicker">Workspaces</h3>
+          <ul class="found-list">
+            {found.workspaces.map((workspace) => (
+              <li key={workspace.id} data-workspace={workspace.id}>
+                <a
+                  class="found-row"
+                  href={addressOf(workspace.id)}
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+                    event.preventDefault()
+                    props.onOpenWorkspace(workspace.id)
+                  }}
+                >
+                  <strong>{workspace.label}</strong>
+                  <span class="muted found-about">
+                    {/* A workspace with no name goes by what is open in it: not said twice. */}
+                    {[
+                      ...workspace.holds.filter((name) => name !== workspace.label),
+                      workspace.closed ? 'put away' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {found.papers.length > 0 && (
+        <section data-found="papers">
+          <h3 class="menu-kicker">Papers</h3>
+          <ul class="found-list">
+            {found.papers.map((one) => (
+              <li key={one.item.id} data-paper={one.item.id}>
+                <button type="button" class="found-row" onClick={() => props.onOpenPaper(one)}>
+                  <strong>{one.item.name}</strong>
+                  <span class="muted found-about">
+                    {[one.item.name === one.item.title ? '' : one.item.title, ...one.item.tags]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  <span class="found-where">{where(one.openIn)}</span>
+                </button>
+                {one.openIn.length > 0 && (
+                  <button
+                    type="button"
+                    class="link found-fresh"
+                    data-action="open-in-new-workspace"
+                    onClick={() => props.onOpenPaper(one, true)}
+                  >
+                    New workspace
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {found.morePapers > 0 && (
+            <p class="muted found-more">And {found.morePapers} more: type more of its name.</p>
+          )}
+        </section>
+      )}
+      {found.notes.length > 0 && (
+        <section data-found="notes">
+          <h3 class="menu-kicker">Notes</h3>
+          <ul class="found-list">
+            {found.notes.map((one) => (
+              <li key={one.item.id} data-note={one.item.id}>
+                <button type="button" class="found-row" onClick={() => props.onOpenNote(one)}>
+                  <strong>{one.item.title}</strong>
+                  <span class="found-where">{where(one.openIn)}</span>
+                </button>
+                {one.openIn.length > 0 && (
+                  <button
+                    type="button"
+                    class="link found-fresh"
+                    data-action="open-in-new-workspace"
+                    onClick={() => props.onOpenNote(one, true)}
+                  >
+                    New workspace
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {found.moreNotes > 0 && (
+            <p class="muted found-more">And {found.moreNotes} more: type more of its name.</p>
+          )}
+        </section>
+      )}
+    </div>
   )
 }
 
