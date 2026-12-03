@@ -4256,6 +4256,43 @@ button.turn-selection:hover {
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
+/* Kept on the home screen of an iPhone or iPad, since iOS 26, the system
+   draws a blur over the top of the page: the status bar and some forty
+   points under it, which is where the bar at the top of the application is.
+   It was dimmed and soft there, and hard to press.
+
+   The page cannot turn that off. What is reported of WebKit is that it leaves
+   the blur out where something fixed sits at the top edge: a real element —
+   not a pseudo-element — with a background colour, nearly the whole width of
+   the page and more than ten pixels tall. So there is one: the height of the
+   status bar, where nothing of the application is, and of the page's own
+   colour, which is what was there. Its colour is given for WebKit to read and
+   painted nowhere (`background-clip: text`), so it cannot cover anything.
+
+   Only there: in a browser's tab, and on every other system, it is not shown. */
+.ios-top-edge {
+  display: none;
+}
+
+@media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    .ios-top-edge {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      /* The status bar's height; and tall enough to count where it has none. */
+      height: max(12px, env(safe-area-inset-top, 0px));
+      background-color: var(--bg);
+      -webkit-background-clip: text;
+      background-clip: text;
+      z-index: 2147483647;
+      pointer-events: none;
+    }
+  }
+}
+
 .shell.phone {
   /* The panes run to the foot of the screen, under the bar afloat there. */
   padding-bottom: 0;
