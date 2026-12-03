@@ -74,7 +74,7 @@ def answer_when_asked(services: Services, answer: str) -> threading.Thread:
 
 def test_asking_is_the_default(services):
     assert services.download_mode() == "ask"
-    assert services.project_state()["settings"] == {"downloads": "ask"}
+    assert services.project_state()["settings"]["downloads"] == "ask"
 
 
 def test_allowed_once_the_paper_is_imported(services, fetched):
@@ -136,10 +136,12 @@ def test_background_work_cannot_download(services, fetched):
 
 
 def test_settings_and_answers_over_the_api(client, services):
-    assert client.get("/api/settings").json() == {"downloads": "ask"}
-    assert client.put("/api/settings", json={"downloads": "always"}).json() == {"downloads": "always"}
-    assert client.get("/api/state").json()["settings"] == {"downloads": "always"}
+    assert client.get("/api/settings").json() == {"downloads": "ask", "web": "ask"}
+    changed = client.put("/api/settings", json={"downloads": "always"}).json()
+    assert changed == {"downloads": "always", "web": "ask"}
+    assert client.get("/api/state").json()["settings"] == {"downloads": "always", "web": "ask"}
     assert client.put("/api/settings", json={"downloads": "sometimes"}).status_code == 422
+    assert client.put("/api/settings", json={}).status_code == 422
     assert client.post("/api/permissions/ask-nothing", json={"answer": "allow"}).status_code == 404
 
 

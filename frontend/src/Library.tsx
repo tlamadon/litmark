@@ -10,7 +10,17 @@
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import { api, type DocumentRecord, type NoteSummary, type SearchHit, type TagCount } from './api'
+import {
+  api,
+  type AuthorDetails,
+  type AuthorRecord,
+  type DocumentRecord,
+  type NoteSummary,
+  type SearchHit,
+  type TagCount,
+} from './api'
+import { Authors } from './Authors'
+import { matchAuthors } from './authorPages'
 import { ADD_PATH } from './bookmarklet'
 import { ago } from './chat/ConversationMenu'
 import { nameOf } from './papers'
@@ -19,6 +29,16 @@ import { filterByTags, TagInput, UNTAGGED } from './Tags'
 export interface LibraryProps {
   documents: DocumentRecord[]
   notes: NoteSummary[]
+  /** Everyone the papers name, each with what is kept of them. */
+  authors: AuthorRecord[]
+  /**
+   * The author whose entry is open: asked for from a paper, by pressing one
+   * of its authors, or chosen here. Null, none.
+   */
+  author: string | null
+  onSelectAuthor: (authorId: string | null) => void
+  onSaveAuthor: (authorId: string, details: AuthorDetails) => Promise<void>
+  onForgetAuthor: (authorId: string) => Promise<void>
   /** Every tag in use, offered when tagging what is listed. */
   tags: TagCount[]
   /** The tags the papers are narrowed to; a paper must carry all of them. */
@@ -100,8 +120,17 @@ function matches(words: string[], ...known: (string | number | null | undefined)
 
 export function Library(props: LibraryProps) {
   const [query, setQuery] = useState('')
-  // Papers or notes; a search looks through both, and shows both.
-  const [showing, setShowing] = useState<'papers' | 'notes'>(props.show ?? 'papers')
+  // Papers, notes or authors; a search looks through them all, and shows them all.
+  const [showing, setShowing] = useState<'papers' | 'notes' | 'authors'>(
+    props.author ? 'authors' : (props.show ?? 'papers'),
+  )
+  // An author asked for while the library is open: their entry is gone to.
+  useEffect(() => {
+    if (props.author) {
+      setShowing('authors')
+      setQuery('')
+    }
+  }, [props.author])
   const [order, setOrder] = useState<Order>(storedOrder)
   const [hits, setHits] = useState<SearchHit[]>([])
   const [noteHits, setNoteHits] = useState<{ note_id: string; title: string; snippet: string }[]>(
@@ -195,6 +224,16 @@ export function Library(props: LibraryProps) {
   const searchingAll = words.length > 0
   const showPapers = searchingAll || showing === 'papers'
   const showNotes = searchingAll || showing === 'notes'
+  // In a search, only where it found someone: a paper is seldom looked for by
+  // a name that is not also on the paper.
+  const showAuthors = searchingAll
+    ? matchAuthors(props.authors, query).length > 0
+    : showing === 'authors'
+  const counts = {
+    papers: props.documents.length,
+    notes: props.notes.length,
+    authors: props.authors.length,
+  }
   const on = (tag: string): boolean =>
     props.selectedTags.some((own) => own.toLocaleLowerCase() === tag.toLocaleLowerCase())
 
@@ -215,7 +254,7 @@ export function Library(props: LibraryProps) {
       }}
     >
       <div class="open-head">
-        <h2>Open a paper or a note</h2>
+        <h2>{showing === 'authors' && !searchingAll ? 'Authors' : 'Open a paper or a note'}</h2>
         {props.onCancel && (
           <button
             type="button"
@@ -231,13 +270,13 @@ export function Library(props: LibraryProps) {
       <div class="library-tools">
         <input
           type="search"
-          placeholder="Find a paper or a note — by author, title, tag, or what it says"
+          placeholder="Find a paper, a note or an author — by name, title, tag, or what it says"
           value={query}
           onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
           aria-label="Search"
         />
-        <div class="mode-tabs" role="group" aria-label="Papers or notes">
-          {(['papers', 'notes'] as const).map((kind) => (
+        <div class="mode-tabs" role="group" aria-label="Papers, notes or authors">
+          {(['papers', 'notes', 'authors'] as const).map((kind) => (
             <button
               key={kind}
               type="button"
@@ -247,12 +286,12 @@ export function Library(props: LibraryProps) {
               onClick={() => {
                 setShowing(kind)
                 setQuery('')
+                // Back to all of them: an entry left open is not what the tab is for.
+                props.onSelectAuthor(null)
               }}
             >
-              {kind === 'papers' ? 'Papers' : 'Notes'}{' '}
-              <span class="count">
-                {kind === 'papers' ? props.documents.length : props.notes.length}
-              </span>
+              {kind === 'papers' ? 'Papers' : kind === 'notes' ? 'Notes' : 'Authors'}{' '}
+              <span class="count">{counts[kind]}</span>
             </button>
           ))}
         </div>
@@ -496,6 +535,24 @@ export function Library(props: LibraryProps) {
           </ul>
         )}
       </section>
+      )}
+
+      {showAuthors && (
+        <Authors
+          authors={props.authors}
+          documents={props.documents}
+          query={query}
+          // What is typed looks through everyone, not at the entry that was open.
+          selected={searchingAll ? null : props.author}
+          onSelect={(authorId) => {
+            setShowing('authors')
+            setQuery('')
+            props.onSelectAuthor(authorId)
+          }}
+          onOpenPaper={props.onOpenPaper}
+          onSave={props.onSaveAuthor}
+          onForget={props.onForgetAuthor}
+        />
       )}
 
       {query.trim().length >= 2 && (

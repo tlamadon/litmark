@@ -16,6 +16,7 @@ import { useState } from 'preact/hooks'
 
 import { api } from './api'
 import type {
+  AuthorRecord,
   ChangeRecord,
   DocumentRecord,
   NoteSummary,
@@ -23,6 +24,8 @@ import type {
   RelatedToPaper,
   TagCount,
 } from './api'
+import { Outside } from './Authors'
+import { paperLookup, shownAddress, webAddress } from './authorPages'
 import { ago } from './chat/ConversationMenu'
 import { describeOrigin } from './chat/describe'
 import { IngestionStatus } from './Library'
@@ -43,6 +46,8 @@ export interface SidebarProps {
   library: boolean
   documents: DocumentRecord[]
   notes: NoteSummary[]
+  /** Everyone the papers name, each with what is kept of them. */
+  authors: AuthorRecord[]
   /** Every tag in use, with how many papers carry it. */
   tags: TagCount[]
   changes: ChangeRecord[]
@@ -67,10 +72,12 @@ export interface SidebarProps {
   onOpenSkill: () => void
   /** Delete a note. What it held is kept, and listed under Recent edits to undo. */
   onDeleteNote: (noteId: string) => Promise<void>
-  /** Say what a paper is: its title, authors and year. Rejects with the reason. */
+  /** Go to what is kept of an author, and their papers. */
+  onOpenAuthor: (authorId: string) => void
+  /** Say what a paper is — title, authors, year — and where it is public. Rejects with the reason. */
   onSetDetails: (
     documentId: string,
-    details: { title?: string; authors?: string; year?: number },
+    details: { title?: string; authors?: string; year?: number; url?: string },
   ) => Promise<void>
   onSetTags: (documentId: string, tags: string[]) => void
   onSummarize: (documentId: string) => Promise<void>
@@ -197,6 +204,9 @@ function PaperAbout(props: SidebarProps & { document: DocumentRecord }) {
   const { document } = props
   const [editingDetails, setEditingDetails] = useState(false)
   const [tagging, setTagging] = useState(false)
+  const kept = new Map(props.authors.map((author) => [author.author_id, author]))
+  const writers = document.author_list ?? []
+  const url = webAddress(document.url)
   return (
     <section class="about">
       {/* By its authors and year where they are known, as it is cited. */}
@@ -206,6 +216,46 @@ function PaperAbout(props: SidebarProps & { document: DocumentRecord }) {
         {[document.page_count ? `${document.page_count} pages` : '', document.original_filename]
           .filter(Boolean)
           .join(' · ')}
+      </span>
+      {/* Who wrote it, each a way to what is kept of them — and, where their
+          page is known, straight to it. */}
+      {writers.length > 0 && (
+        <ul class="paper-authors" aria-label="Authors">
+          {writers.map((writer) => {
+            const homepage = webAddress(kept.get(writer.author_id)?.homepage)
+            return (
+              <li key={writer.author_id} data-author={writer.author_id}>
+                <button
+                  type="button"
+                  class="link"
+                  title={`What is kept of ${writer.name}, and their papers`}
+                  onClick={() => props.onOpenAuthor(writer.author_id)}
+                >
+                  {writer.name}
+                </button>
+                {homepage && (
+                  <Outside href={homepage} title={`Open ${writer.name}’s page: ${homepage}`}>
+                    page
+                  </Outside>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <span class="paper-link">
+        {url ? (
+          <Outside href={url} title={`Where this paper is on the web: ${url}`}>
+            {shownAddress(url)}
+          </Outside>
+        ) : (
+          <Outside
+            href={paperLookup(document.display_title, document.authors)}
+            title="No public address is recorded for this paper: search for one, and keep it under Details"
+          >
+            Find it on the web
+          </Outside>
+        )}
       </span>
       <IngestionStatus document={document} />
 
@@ -277,7 +327,7 @@ function PaperAbout(props: SidebarProps & { document: DocumentRecord }) {
           <button
             type="button"
             class="link"
-            title="Set the title, authors and year this paper goes by"
+            title="Set the title, authors and year this paper goes by, and where it is on the web"
             onClick={() => setEditingDetails(true)}
           >
             Details
@@ -462,20 +512,27 @@ function RecentEdits(props: SidebarProps) {
           const origin = describeOrigin(change.origin)
           const isNote = change.target_kind === 'note'
           const isSkill = change.target_kind === 'skill'
+          const isAuthor = change.target_kind === 'author'
           const note = isNote
             ? props.notes.find((item) => item.note_id === change.target_id)
+            : undefined
+          const author = isAuthor
+            ? props.authors.find((item) => item.author_id === change.target_id)
             : undefined
           const name = isSkill
             ? 'how papers are summarized'
             : isNote
             ? (note?.title ?? change.target_id)
+            : isAuthor
+            ? (author?.name ?? change.target_id)
             : (nameOf(
                 props.documents.find((document) => document.document_id === change.target_id),
               ) ?? change.target_id)
           // A note that was deleted is named, and there is nothing to open.
-          const gone = isNote && !note
+          const gone = (isNote && !note) || (isAuthor && !author)
           const open = (): void => {
             if (isSkill) props.onOpenSkill()
+            else if (isAuthor) props.onOpenAuthor(change.target_id)
             else if (isNote) props.onOpenNote(change.target_id)
             else if (change.target_kind === 'summary') props.onOpenSummary(change.target_id)
             else props.onOpenDocument(change.target_id)
@@ -514,26 +571,37 @@ function RecentEdits(props: SidebarProps) {
   )
 }
 
-/** The title, authors and year a paper goes by, for when the PDF got them wrong. */
+/**
+ * The title, authors and year a paper goes by, for when the PDF got them
+ * wrong — and where the paper is on the web, which no PDF says.
+ */
 function DetailsForm(props: {
   document: DocumentRecord
-  onSave: (details: { title?: string; authors?: string; year?: number }) => Promise<void>
+  onSave: (details: {
+    title?: string
+    authors?: string
+    year?: number
+    url?: string
+  }) => Promise<void>
   onDone: () => void
 }) {
   const { document } = props
   const [title, setTitle] = useState(document.title ?? '')
   const [authors, setAuthors] = useState(document.authors ?? '')
   const [year, setYear] = useState(document.year ? String(document.year) : '')
+  const [url, setUrl] = useState(document.url ?? '')
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const save = async (event: Event): Promise<void> => {
     event.preventDefault()
-    const details: { title?: string; authors?: string; year?: number } = {}
+    const details: { title?: string; authors?: string; year?: number; url?: string } = {}
     // Only what was filled in is said; an empty field leaves what is recorded.
     if (title.trim()) details.title = title.trim()
     if (authors.trim()) details.authors = authors.trim()
     if (year.trim()) details.year = Number(year)
+    // The link is the one thing that can be taken away again: emptied, it goes.
+    if (url.trim() !== (document.url ?? '')) details.url = url.trim()
     if (Object.keys(details).length === 0) {
       props.onDone()
       return
@@ -578,6 +646,16 @@ function DetailsForm(props: {
           value={title}
           placeholder={document.display_title}
           onInput={(event) => setTitle((event.target as HTMLInputElement).value)}
+        />
+      </label>
+      <label title="Where the paper is on the web for anyone to read: its page, or its DOI">
+        Public link
+        <input
+          type="text"
+          inputMode="url"
+          value={url}
+          placeholder="https://… or a DOI"
+          onInput={(event) => setUrl((event.target as HTMLInputElement).value)}
         />
       </label>
       {problem && <p class="conv-problem">{problem}</p>}

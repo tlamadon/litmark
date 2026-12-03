@@ -19,7 +19,7 @@ import {
   type ChangeRecord,
   type ConversationSummary,
   type DocumentRecord,
-  type DownloadMode,
+  type AgentLeave,
   type MessageContext,
   type NoteSummary,
 } from '../api'
@@ -68,9 +68,9 @@ export interface ChatProps {
    * the conversation is only being read.
    */
   bare?: boolean
-  /** Whether the agent may fetch papers from the web, and the way to change it. */
-  downloads: DownloadMode
-  onDownloads: (mode: DownloadMode) => void
+  /** Whether the agent may look at the web, or download from it, and the way to change it. */
+  leave: AgentLeave
+  onLeave: (change: Partial<AgentLeave>) => void
 }
 
 /** Close enough to the end that new text should keep the view there. */
@@ -401,8 +401,8 @@ export function Chat(props: ChatProps) {
         draft={draft}
         busy={active.length > 0}
         readOnly={background}
-        downloads={props.downloads}
-        onDownloads={props.onDownloads}
+        leave={props.leave}
+        onLeave={props.onLeave}
         choice={choice}
         onChoice={(next) => void choose(next)}
         onDraft={setDraft}

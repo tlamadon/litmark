@@ -15,12 +15,13 @@ import json
 import logging
 import os
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 from .. import __version__
 from ..events import NOTICE
+from .account import CREDENTIAL_VARIABLES, Account, credential_refused
 from .base import (
     DONE,
     ERROR,
@@ -33,7 +34,7 @@ from .base import (
     Availability,
     RunRequest,
 )
-from .prompts import SYSTEM_PROMPT
+from .prompts import system_prompt
 from .tools import RUN_TOOLS, TOOL_SCHEMAS, ProjectTools, as_text, dispatch, trim_result
 
 log = logging.getLogger(__name__)
@@ -49,9 +50,20 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # Tool names as the SDK exposes them once the MCP server is registered.
 ALLOWED_TOOLS = [f"mcp__{MCP_SERVER_NAME}__{schema['name']}" for schema in TOOL_SCHEMAS]
 
+# The runtime's own search of the web: the one built-in tool there can be, and
+# only in a conversation, when the reader lets the agent look at the web. The
+# query goes to the provider's search, so nothing is fetched from this machine.
+# Pages are read by a project tool instead (`read_web_page`), which goes only
+# to the public internet; the runtime's `WebFetch` would go anywhere this
+# machine can reach, and stays out.
+WEB_SEARCH = "WebSearch"
+# A search waits for the reader in `ask` mode; the hook that asks must outlast
+# the wait, or the runtime would take its silence for no objection.
+HOOK_SECONDS = 900.0
+
 # Host tools that must never be available in research mode. Editing goes
 # through the version-checked project tools; a shell would bypass every
-# conflict check, and the web tools are unrelated to reading the corpus.
+# conflict check. (`WebSearch` is taken off this list for a run it is loaded in.)
 DISALLOWED_TOOLS = [
     "Bash",
     "BashOutput",
@@ -85,10 +97,12 @@ ASK_AGAIN = (
     "write it in shorter parts."
 )
 
-# Any of these in the environment is a credential the runtime will use. The
-# last is what `claude setup-token` issues: the way to use a subscription
-# somewhere a browser sign-in is not possible, such as a container.
-CREDENTIAL_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+# What a reply that failed is told when the provider would not take the
+# agent's credential: what it is, and where it is put right.
+SIGNED_OUT = (
+    "The agent's sign-in was not accepted: it has ended, or was withdrawn. Sign in "
+    "again under Settings, then ask again."
+)
 
 
 def _runtime_path() -> str | None:
@@ -135,6 +149,16 @@ class ClaudeAgentBackend(AgentBackend):
         self._effort = effort
         self._clients: dict[str, Any] = {}
         self._cancelled: set[str] = set()
+        # Whether the reader lets the agent look at the web at all, and the
+        # asking before a search: `(run_id, action, what)` answers None when it
+        # may go ahead, or what to tell the agent instead. Set by the
+        # application; without them there is no web.
+        self.web_enabled: Callable[[], bool] | None = None
+        self.web_gate: Callable[[str | None, str, str], str | None] | None = None
+        # The sign-in the runtime answers with, as the runtime itself tells
+        # of it. Set by the application; without it a credential is only
+        # looked for, as it was before the runtime could be asked.
+        self.account: Account | None = None
 
     def defaults(self) -> tuple[str | None, str | None]:
         return self._model, self._effort
@@ -169,11 +193,37 @@ class ClaudeAgentBackend(AgentBackend):
                 missing="runtime",
             )
 
-        # Credentials are checked by presence only; never read or printed.
+        # What the runtime last said of its own sign-in, where it has been
+        # asked. Only its plain "not signed in" is taken as that: when a
+        # sign-in is to end is said on the page, and stops nothing here.
+        known = self.account.glance() if self.account is not None else None
+        if known is not None and known["known"] and not known["signed_in"]:
+            return Availability(
+                backend=self.name,
+                installed=True,
+                authenticated=False,
+                message=(
+                    "The agent is not signed in. Sign in under Settings, or give the "
+                    "server a credential in its environment. Provider access and "
+                    "billing are separate from this application."
+                ),
+                missing="credentials",
+            )
+        if known is not None and known["known"]:
+            return Availability(
+                backend=self.name,
+                installed=True,
+                authenticated=True,
+                message="Claude Agent SDK is installed and signed in.",
+                detail=f"runtime: {runtime}",
+            )
+
+        # Not asked, or it could not say: credentials are looked for by
+        # presence only; never read or printed.
         has_key = any(os.environ.get(name) for name in CREDENTIAL_VARIABLES)
         has_profile = any(
             os.path.isdir(os.path.expanduser(path))
-            for path in ("~/.config/anthropic", "~/.claude")
+            for path in ("~/.config/anthropic", "~/.claude", os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
         )
         if not (has_key or has_profile):
             return Availability(
@@ -210,42 +260,10 @@ class ClaudeAgentBackend(AgentBackend):
             yield AgentEvent(DONE, {"terminal_reason": "error"})
             return
 
-        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
+        from claude_agent_sdk import ClaudeSDKClient
 
         self._cancelled.discard(request.run_id)
-        # A session's own choice, or the project's. Options are built for every
-        # run and the session resumed by ID, so either can change between turns.
-        effort = request.effort or self._effort
-        options = ClaudeAgentOptions(
-            system_prompt=SYSTEM_PROMPT,
-            model=request.model or self._model,
-            cwd=self._cwd,
-            mcp_servers={MCP_SERVER_NAME: self._build_mcp_server(request)},
-            # The research agent is hermetic. Left to its defaults the runtime
-            # loads whatever the user has set up for their own coding sessions
-            # — personal MCP servers (mail, calendar, a browser), plugins,
-            # hooks, skills, memory. None of that belongs here: with permission
-            # checks bypassed, text in a PDF could talk the agent into using
-            # those tools, and their descriptions alone add tens of thousands
-            # of tokens to every new conversation. Credentials are not
-            # settings; signing in with the CLI still works.
-            strict_mcp_config=True,
-            setting_sources=[],
-            skills=[],
-            # `tools` is an explicit allowlist: the project tools are the only
-            # ones loaded. That keeps the built-in file, shell, and web tools
-            # out of research mode entirely — edits must be version-checked, and
-            # running arbitrary analysis code is a separately scoped capability.
-            tools=list(ALLOWED_TOOLS),
-            allowed_tools=list(ALLOWED_TOOLS),
-            # Belt and braces, in case a future runtime loads built-ins anyway.
-            disallowed_tools=list(DISALLOWED_TOOLS),
-            permission_mode="bypassPermissions",
-            include_partial_messages=True,
-            resume=request.backend_session_id,
-            max_turns=40,
-            **({"effort": effort} if effort else {}),
-        )
+        options = self._options(request)
 
         session_id: str | None = request.backend_session_id
         # What the translator learns along the way: which tool each result
@@ -303,7 +321,7 @@ class ClaudeAgentBackend(AgentBackend):
             log.exception("Claude Agent SDK run failed")
             for change in self._tools.drain_changes(request.run_id):
                 yield AgentEvent(FILE_CHANGED, change)
-            yield AgentEvent.error(f"{type(exc).__name__}: {exc}")
+            yield AgentEvent.error(self._worded(f"{type(exc).__name__}: {exc}"))
             yield AgentEvent(DONE, {"terminal_reason": "error", "backend_session_id": session_id})
             return
         finally:
@@ -321,6 +339,115 @@ class ClaudeAgentBackend(AgentBackend):
             done["usage"] = state["usage"]
         self._cancelled.discard(request.run_id)
         yield AgentEvent(DONE, done)
+
+    def searches_web(self, request: RunRequest) -> bool:
+        """Whether this run is given the search of the web: a conversation, and allowed."""
+        return bool(
+            request.kind == "chat"
+            and self.web_gate is not None
+            and self.web_enabled is not None
+            and self.web_enabled()
+        )
+
+    def _options(self, request: RunRequest) -> Any:
+        """What one run is started with. Built for every run: any of it can change between turns."""
+        from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+        # A session's own choice, or the project's. Options are built for every
+        # run and the session resumed by ID, so either can change between turns.
+        effort = request.effort or self._effort
+        web = self.searches_web(request)
+        tools = [*ALLOWED_TOOLS, *([WEB_SEARCH] if web else [])]
+        extra: dict[str, Any] = {}
+        if web:
+            # Every search is put to the reader's setting first, whatever the
+            # permission mode: a hook is asked even where nothing else is.
+            # `block`: a hook that fails stops the search, never lets it by.
+            extra["hooks"] = {
+                "PreToolUse": [
+                    HookMatcher(
+                        matcher=WEB_SEARCH,
+                        hooks=[self._search_gate(request.run_id)],
+                        timeout=HOOK_SECONDS,
+                        on_failure="block",
+                    )
+                ]
+            }
+        if effort:
+            extra["effort"] = effort
+        return ClaudeAgentOptions(
+            system_prompt=system_prompt(web=web),
+            model=request.model or self._model,
+            cwd=self._cwd,
+            mcp_servers={MCP_SERVER_NAME: self._build_mcp_server(request)},
+            # The research agent is hermetic. Left to its defaults the runtime
+            # loads whatever the user has set up for their own coding sessions
+            # — personal MCP servers (mail, calendar, a browser), plugins,
+            # hooks, skills, memory. None of that belongs here: with permission
+            # checks bypassed, text in a PDF could talk the agent into using
+            # those tools, and their descriptions alone add tens of thousands
+            # of tokens to every new conversation. Credentials are not
+            # settings; signing in with the CLI still works.
+            strict_mcp_config=True,
+            setting_sources=[],
+            skills=[],
+            # `tools` is an explicit allowlist: the project tools are the only
+            # ones loaded — and, in a conversation the reader lets look at the
+            # web, the runtime's search. That keeps the built-in file and shell
+            # tools out of research mode entirely — edits must be
+            # version-checked, and running arbitrary analysis code is a
+            # separately scoped capability.
+            tools=tools,
+            allowed_tools=list(tools),
+            # Belt and braces, in case a future runtime loads built-ins anyway.
+            disallowed_tools=[name for name in DISALLOWED_TOOLS if name not in tools],
+            permission_mode="bypassPermissions",
+            include_partial_messages=True,
+            resume=request.backend_session_id,
+            max_turns=40,
+            **extra,
+        )
+
+    def _search_gate(self, run_id: str) -> Any:
+        """The hook asked before each search of the web in one run."""
+
+        async def gate(hook_input: Any, _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
+            refusal: str | None
+            try:
+                given = hook_input.get("tool_input") if isinstance(hook_input, dict) else None
+                query = " ".join(str((given or {}).get("query") or "").split())
+                gate_of = self.web_gate
+                if gate_of is None:
+                    refusal = "The web cannot be searched here."
+                else:
+                    # It may wait on the reader: off the loop the run is read on.
+                    loop = asyncio.get_running_loop()
+                    refusal = await loop.run_in_executor(
+                        None, lambda: gate_of(run_id, "search", query)
+                    )
+            except Exception:  # noqa: BLE001 - what could not be checked is not allowed
+                log.exception("Run %s: a search of the web could not be checked", run_id)
+                refusal = "Whether the web may be searched could not be checked, so it was not."
+            if refusal is None:
+                return {}  # No objection: the search goes ahead.
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": refusal,
+                }
+            }
+
+        return gate
+
+    def _worded(self, error: str) -> str:
+        """An error as the reader is told it: a refused credential says what to do about it."""
+        if not credential_refused(error):
+            return error
+        if self.account is not None:
+            # What was known of the sign-in is no longer so: asked again.
+            self.account.forget()
+        return f"{SIGNED_OUT} (It said: {error[:300]})"
 
     async def cancel_run(self, run_id: str) -> None:
         """Interrupt the backend. Hiding output would not be cancellation."""
@@ -449,7 +576,7 @@ class ClaudeAgentBackend(AgentBackend):
                     )
                 )
             elif getattr(message, "is_error", False) or subtype.startswith("error"):
-                events.append(AgentEvent.error(_result_error(message, subtype)))
+                events.append(AgentEvent.error(self._worded(_result_error(message, subtype))))
         return events
 
 

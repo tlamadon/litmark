@@ -79,8 +79,12 @@ PY
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/litmark-entrypoint
 
 USER litmark
+# The agent runtime keeps what is its own — a sign-in made from the Settings
+# page, the sessions conversations resume from — beside the project on the
+# volume, not in a home directory that is new with every container.
 ENV HOME=/home/litmark \
     LITMARK_PROJECT=/data/project \
+    CLAUDE_CONFIG_DIR=/data/claude \
     PYTHONUNBUFFERED=1
 VOLUME /data
 EXPOSE 8765

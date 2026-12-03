@@ -18,7 +18,16 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 
-import { api, type AgentStatus, type DownloadMode, type SyncState } from './api'
+import { AgentSignIn } from './AgentSignIn'
+import {
+  api,
+  type AgentAccount,
+  type AgentLeave,
+  type AgentStatus,
+  type DownloadMode,
+  type SyncState,
+  type WebMode,
+} from './api'
 import { BOOKMARKED_KEY, setupItems, type SetupItem, type SetupState } from './setupItems'
 
 export interface SettingsProps {
@@ -27,11 +36,13 @@ export interface SettingsProps {
   agent: AgentStatus | null
   mcp: boolean | null
   sync: SyncState | null
-  /** Whether the agent may fetch a paper from the web, and the way to say so. */
-  downloads: DownloadMode
-  onDownloads: (mode: DownloadMode) => void
+  /** Whether the agent may look at the web, or fetch a paper from it, and the way to say so. */
+  leave: AgentLeave
+  onLeave: (change: Partial<AgentLeave>) => void
   /** Open the summarizing skill, in a workspace: there is no text on this page. */
   onOpenSkill: () => void
+  /** The agent was signed in, or out: whether it is ready is to be asked again. */
+  onAccountChanged: () => void
   /** Back to the page of workspaces. */
   onBack: () => void
   /** The version, and the way to end the session where there is one: drawn by the shell. */
@@ -52,6 +63,12 @@ const DOWNLOADS: Record<DownloadMode, string> = {
   never: 'Never',
 }
 
+const WEB: Record<WebMode, string> = {
+  ask: 'Ask me, once for each reply',
+  always: 'Always',
+  never: 'Never',
+}
+
 /** A line of text with what is between backticks set as code: a command, a name. */
 function withCode(text: string) {
   return text
@@ -67,7 +84,13 @@ const taken = (): boolean => {
   }
 }
 
-function Item(props: { item: SetupItem; onOpenSkill: () => void; children?: ComponentChildren }) {
+function Item(props: {
+  item: SetupItem
+  onOpenSkill: () => void
+  /** What is done about it from this page, put before the lines to type elsewhere. */
+  lead?: ComponentChildren
+  children?: ComponentChildren
+}) {
   const { item } = props
   const marked = item.marked ?? MARKS[item.state]
   return (
@@ -80,6 +103,7 @@ function Item(props: { item: SetupItem; onOpenSkill: () => void; children?: Comp
       <p class="setup-says">{withCode(item.says)}</p>
       <div class="setup-how">
         <p>{withCode(item.how)}</p>
+        {props.lead}
         {item.code && <pre>{item.code}</pre>}
         {item.link && (
           <p>
@@ -133,6 +157,25 @@ export function Settings(props: SettingsProps) {
     }
   }, [])
 
+  // The agent's sign-in, asked of its runtime each time this page is come to:
+  // what arrives with the project is only what was last known of it. Null for
+  // an agent that has none to ask after (the stand-in).
+  const [account, setAccount] = useState<AgentAccount | null>(props.agent?.account ?? null)
+  const hasAccount = props.agent?.backend === 'claude'
+  useEffect(() => {
+    if (!hasAccount) return
+    let gone = false
+    api.account().then(
+      (found) => {
+        if (!gone) setAccount(found)
+      },
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
+  }, [hasAccount])
+
   const items = setupItems({
     origin: window.location.origin,
     root: props.project.root,
@@ -140,7 +183,7 @@ export function Settings(props: SettingsProps) {
     mcp: props.mcp,
     sync: props.sync,
     skill,
-    agent: props.agent,
+    agent: props.agent ? { ...props.agent, account: account ?? props.agent.account } : props.agent,
   })
   const item = (key: SetupItem['key']): SetupItem => items.find((one) => one.key === key)!
   const { agent } = props
@@ -173,10 +216,60 @@ export function Settings(props: SettingsProps) {
           The agent
         </h3>
         <ul class="setup-items">
-          <Item item={item('agent')} onOpenSkill={props.onOpenSkill}>
+          <Item
+            item={item('agent')}
+            onOpenSkill={props.onOpenSkill}
+            // Signed in from here, once the agent's own program is there to sign in with.
+            lead={
+              hasAccount &&
+              agent?.missing !== 'sdk' &&
+              agent?.missing !== 'runtime' && (
+                <AgentSignIn
+                  account={account}
+                  onChanged={(next) => {
+                    setAccount(next)
+                    props.onAccountChanged()
+                  }}
+                />
+              )
+            }
+          >
             {answersWith && <p class="muted">{withCode(answersWith)}</p>}
           </Item>
           <Item item={item('skill')} onOpenSkill={props.onOpenSkill} />
+          <li class="setup-item plain" data-setup="web">
+            <h4>
+              <span class="setup-name">Searching the web</span>
+            </h4>
+            <p class="setup-says">
+              Whether the agent may search the web and read the pages it finds
+            </p>
+            <div class="setup-how">
+              <p>
+                <select
+                  aria-label="Whether the agent may search the web"
+                  data-action="settings-web"
+                  value={props.leave.web}
+                  onChange={(event) =>
+                    props.onLeave({ web: (event.target as HTMLSelectElement).value as WebMode })
+                  }
+                >
+                  {(Object.keys(WEB) as WebMode[]).map((mode) => (
+                    <option key={mode} value={mode}>
+                      {WEB[mode]}
+                    </option>
+                  ))}
+                </select>
+              </p>
+              <p class="muted">
+                For what is not in the papers: an author’s own page, where a paper is public.
+                Asked, the first search of a reply waits in the conversation for your yes, which
+                then holds for that reply. A search goes to the model provider’s search; a page is
+                read from the public internet only. Summaries written in the background never
+                look at the web.
+              </p>
+            </div>
+          </li>
           <li class="setup-item plain" data-setup="downloads">
             <h4>
               <span class="setup-name">Papers from the web</span>
@@ -187,9 +280,11 @@ export function Settings(props: SettingsProps) {
                 <select
                   aria-label="Whether the agent may fetch a paper from the web"
                   data-action="settings-downloads"
-                  value={props.downloads}
+                  value={props.leave.downloads}
                   onChange={(event) =>
-                    props.onDownloads((event.target as HTMLSelectElement).value as DownloadMode)
+                    props.onLeave({
+                      downloads: (event.target as HTMLSelectElement).value as DownloadMode,
+                    })
                   }
                 >
                   {(Object.keys(DOWNLOADS) as DownloadMode[]).map((mode) => (

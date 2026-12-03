@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   ApiError,
   api,
+  type AgentLeave,
   type ChangeRecord,
   type ConversationSummary,
   type WorkspaceSummary,
@@ -103,6 +104,7 @@ import {
   type SessionView,
 } from './Sessions'
 import type { HomeLists } from './homeSearch'
+import { inDays, signInEnds } from './setupItems'
 import { Settings } from './Settings'
 import { SessionPanel } from './SessionPanel'
 import { Related, Sidebar, type Subject } from './Sidebar'
@@ -299,6 +301,12 @@ export function App() {
 
   // The library is laid over what is open, which keeps its place underneath.
   const [library, setLibrary] = useState(false)
+  // The author whose entry the library is open on: asked for from a paper.
+  const [libraryAuthor, setLibraryAuthor] = useState<string | null>(null)
+  useEffect(() => {
+    // Left, the library is come back to as it is first seen, not on an author.
+    if (!library) setLibraryAuthor(null)
+  }, [library])
   // The tags the library is narrowed to; a paper must carry all of them.
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   // The open paper's own table of contents, when its PDF carries one.
@@ -831,12 +839,13 @@ export function App() {
       source.subscribe((event: ServerEvent) => {
         if (
           event.type === 'document_updated' ||
+          event.type === 'author_updated' ||
           event.type === 'job_updated' ||
           event.type === 'settings_updated'
         ) {
           void refreshState()
         }
-        if (event.type === 'document_updated') {
+        if (event.type === 'document_updated' || event.type === 'author_updated') {
           // A paper sent or relabelled from elsewhere is in the record of edits.
           void api.changes().then((payload) => setChanges(payload.changes))
         }
@@ -1976,6 +1985,14 @@ export function App() {
     setLibraryKind(kind)
     setLibrary(true)
   }
+  /** What is kept of an author, and their papers: the library, on that author. */
+  const openAuthor = (authorId: string): void => {
+    setAboutFor(null)
+    setOpenList(null)
+    setLibraryKind(null)
+    setLibraryAuthor(authorId)
+    setLibrary(true)
+  }
   // A passage selected in a pane that is no longer the one on show is not
   // something to go on offering to ask about.
   useEffect(() => {
@@ -2025,6 +2042,17 @@ export function App() {
   const notesById = new Map<string, NoteSummary>(
     state.notes.map((note) => [note.note_id, note]),
   )
+  // What the reader lets the agent do beyond the project: asked about, until said otherwise.
+  const leave: AgentLeave = {
+    downloads: state.settings?.downloads ?? 'ask',
+    web: state.settings?.web ?? 'ask',
+  }
+  const changeLeave = (change: Partial<AgentLeave>): void => {
+    // The server announces the change, and the state is read again.
+    void api.setLeave(change).catch((error: unknown) => {
+      setInsertNotice(error instanceof Error ? error.message : String(error))
+    })
+  }
   // What a `paper:` link in the text on screen may name.
   const papers = papersOf(state.documents)
 
@@ -2326,8 +2354,11 @@ export function App() {
       }}
     />
   )
-  // Said only when it is not ready, and a press away from what puts it right.
-  const agentBadge = !state.agent.ready && (
+  // Said only when it is not ready — or when its sign-in is about to end,
+  // while there is still time to renew it — and a press away from what puts
+  // it right.
+  const signInEnding = state.agent.ready ? signInEnds(state.agent.account) : null
+  const agentBadge = !state.agent.ready ? (
     <button
       type="button"
       class="badge"
@@ -2337,6 +2368,20 @@ export function App() {
     >
       Agent not configured
     </button>
+  ) : (
+    signInEnding &&
+    (signInEnding.soon || signInEnding.over) && (
+      <button
+        type="button"
+        class="badge"
+        data-action="agent-settings"
+        data-reason="sign-in-ending"
+        title={`The agent’s sign-in ${signInEnding.over ? 'ended' : 'ends'} on ${signInEnding.on}. Sign in again from the settings: it takes a minute, and nothing has to be started again.`}
+        onClick={goSettings}
+      >
+        {signInEnding.over ? 'Agent sign-in ended' : `Agent sign-in ends ${inDays(signInEnding.days)}`}
+      </button>
+    )
   )
   const settingsLink = (
     <button
@@ -2388,13 +2433,8 @@ export function App() {
       onOpenSource={(id) => void openSource(id)}
       onUndo={(changeId) => void undo({ change_id: changeId })}
       onCollapse={() => (seats ? stepOut('chat') : setShowChat(false))}
-      downloads={state.settings?.downloads ?? 'ask'}
-      onDownloads={(mode) => {
-        // The server announces the change, and the state is read again.
-        void api.setDownloads(mode).catch((error: unknown) => {
-          setInsertNotice(error instanceof Error ? error.message : String(error))
-        })
-      }}
+      leave={leave}
+      onLeave={changeLeave}
     />
   )
 
@@ -2422,6 +2462,8 @@ export function App() {
       library={inLibrary}
       documents={state.documents}
       notes={state.notes}
+      authors={state.authors ?? []}
+      onOpenAuthor={openAuthor}
       tags={state.tags}
       changes={changes}
       selectedTags={selectedTags}
@@ -2538,13 +2580,9 @@ export function App() {
             agent={state.agent}
             mcp={state.mcp?.enabled ?? null}
             sync={sync}
-            downloads={state.settings?.downloads ?? 'ask'}
-            onDownloads={(mode) => {
-              // The server announces the change, and the state is read again.
-              void api.setDownloads(mode).catch((error: unknown) => {
-                setInsertNotice(error instanceof Error ? error.message : String(error))
-              })
-            }}
+            leave={leave}
+            onLeave={changeLeave}
+            onAccountChanged={() => void refreshState()}
             // In the workspace worked in latest; in a new one where there is none.
             onOpenSkill={() =>
               openFromHome(
@@ -2769,6 +2807,21 @@ export function App() {
             onFilters={phone ? () => setAboutFor('library') : undefined}
             documents={state.documents}
             notes={state.notes}
+            authors={state.authors ?? []}
+            author={libraryAuthor}
+            onSelectAuthor={setLibraryAuthor}
+            onSaveAuthor={async (authorId, details) => {
+              await api.setAuthor(authorId, details)
+              await refreshState()
+            }}
+            onForgetAuthor={async (authorId) => {
+              try {
+                await api.forgetAuthor(authorId)
+              } catch (error) {
+                setInsertNotice(error instanceof Error ? error.message : 'That could not be done.')
+              }
+              await refreshState()
+            }}
             tags={state.tags}
             selectedTags={selectedTags}
             onToggleTag={toggleTag}

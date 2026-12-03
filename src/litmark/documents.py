@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 MAX_TITLE_CHARS = 400
+MAX_URL_CHARS = 2000
 PDF_MAGIC = b"%PDF-"
 
 # Extraction status
@@ -71,6 +72,9 @@ class Document:
     # Who said what the title, authors and year are: `user`, `agent`, or
     # `mcp:<client>`. None while they are only what the PDF file says of itself.
     details_by: str | None = None
+    # Where the paper is on the web for anyone to read: the page it is given
+    # out from. Not where the PDF here was got from, which nothing records.
+    url: str | None = None
     extraction: dict[str, Any] = field(default_factory=dict)
     summary: dict[str, Any] = field(default_factory=dict)
 
@@ -121,6 +125,7 @@ class Document:
             "page_count": self.page_count,
             "tags": self.tags,
             "details_by": self.details_by,
+            "url": self.url,
             "extraction": self.extraction,
             "summary": self.summary,
         }
@@ -156,6 +161,7 @@ class Document:
             page_count=data.get("page_count"),
             tags=[str(tag) for tag in data.get("tags") or []],
             details_by=data.get("details_by") or None,
+            url=data.get("url") or None,
             extraction=data.get("extraction") or {},
             summary=data.get("summary") or {},
         )
@@ -306,18 +312,20 @@ class DocumentStore:
         title: str | None = None,
         authors: list[str] | str | None = None,
         year: int | None = None,
+        url: str | None = None,
         by: str,
     ) -> tuple[Document, bool]:
-        """Say what a paper is: its title, who wrote it, and when.
+        """Say what a paper is: its title, who wrote it, when, and where it is.
 
         What the PDF's own metadata gives is often missing or wrong — the date
         the file was made rather than the paper's, a word processor's file
         path for a title. Whatever is passed replaces it; what is left out
-        stays. Returns the paper, and whether anything changed.
+        stays. The public link alone can be taken away again, by passing it
+        empty. Returns the paper, and whether anything changed.
         """
         with self._lock:
             document = self.get(document_id)
-            before = (document.title, document.authors, document.year)
+            before = (document.title, document.authors, document.year, document.url)
             if title is not None:
                 cleaned = " ".join(str(title).split())
                 if not cleaned or len(cleaned) > MAX_TITLE_CHARS:
@@ -344,11 +352,18 @@ class DocumentStore:
                 if not 1400 <= number <= 2200:
                     raise InvalidInput(f"{number} is not a year a paper could be from.")
                 document.year = number
-            changed = (document.title, document.authors, document.year) != before
-            if not changed and document.details_by:
+            if url is not None:
+                document.url = clean_url(url)
+            named = (document.title, document.authors, document.year)
+            changed = (*named, document.url) != before
+            # A link says where the paper is, not what it is: giving one does
+            # not vouch for a title and authors nobody has yet read.
+            confirms = (title, authors, year) != (None, None, None)
+            if not changed and (document.details_by or not confirms):
                 return document, False
-            # Said by someone now, even where they only confirmed the file.
-            document.details_by = by
+            if confirms:
+                # Said by someone now, even where they only confirmed the file.
+                document.details_by = by
             return self.save(document), changed
 
     def tag(
@@ -817,6 +832,40 @@ def normalize_tags(tags: list[str], *, known: list[str] | None = None) -> list[s
     if len(seen) > MAX_TAGS_PER_DOCUMENT:
         raise InvalidInput(f"A paper carries at most {MAX_TAGS_PER_DOCUMENT} tags.")
     return sorted(seen.values(), key=tag_sort_key)
+
+
+_DOI_RE = re.compile(r"(?:doi:\s*)?(10\.\d{4,9}/\S+)", re.IGNORECASE)
+_HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d+)?", re.IGNORECASE)
+
+
+def clean_url(raw: str | None) -> str | None:
+    """A web address as it is kept: `http` or `https`, to a host; ``None`` for none.
+
+    It is shown as a link to press, so nothing else is taken — not
+    `javascript:`, not a path on somebody's disk. What is typed without a
+    scheme (`scholar.harvard.edu/pakes`) is read as `https`, and a DOI as the
+    address it resolves at.
+    """
+    text = "".join(str(raw or "").split())
+    if not text:
+        return None
+    if len(text) > MAX_URL_CHARS:
+        raise InvalidInput(f"A web address is at most {MAX_URL_CHARS} characters.")
+    doi = _DOI_RE.fullmatch(text)
+    if doi:
+        return f"https://doi.org/{doi.group(1)}"
+    if "://" not in text and not text.lower().startswith(("mailto:", "javascript:", "data:", "file:")):
+        text = f"https://{text}"
+    scheme, _, rest = text.partition("://")
+    host = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "@" in host:
+        raise InvalidInput("A web address is given without a user name or password in it.")
+    if scheme.lower() not in {"http", "https"} or not _HOST_RE.fullmatch(host):
+        raise InvalidInput(
+            f"{str(raw).strip()[:80]!r} is not a web address: one begins with "
+            "https:// and names a site."
+        )
+    return f"{scheme.lower()}://{rest}"
 
 
 _AUTHOR_SPLIT_RE = re.compile(r"\s+and\s+|;|&")

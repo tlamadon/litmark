@@ -243,7 +243,7 @@ The adapter exposes `start_run`, `cancel_run`, session recovery, and an asynchro
 
 The durable events of a run are also how an earlier conversation is drawn again: the browser folds the events it reads back with the same function that folds them live, so a reload shows what each turn did, not only what it said. The one exception to durability is the partial text of a reply as it streams. Those fragments are broadcast but not stored — the finished block replaces them — and each carries its offset in the block, so a browser that missed some shows nothing of that block until it arrives whole rather than text with a hole in it. A block the run never finished is stored as it stood, marked unfinished.
 
-The agent runs hermetically. The runtime is told to load only the project's own tool server and no filesystem settings, so the user's personal MCP servers, plugins, hooks, skills, and memory are not part of a research session. This matters twice over: the agent runs with permission checks bypassed and reads PDFs, which are untrusted text, so nothing beyond the project tools may be within its reach; and those extras otherwise add tens of thousands of tokens to the start of every conversation.
+The agent runs hermetically. The runtime is told to load only the project's own tool server and no filesystem settings, so the user's personal MCP servers, plugins, hooks, skills, and memory are not part of a research session. This matters twice over: the agent runs with permission checks bypassed and reads PDFs, which are untrusted text, so nothing beyond the project tools may be within its reach, save the search of the web the reader may allow (*Looking at the web*, below); and those extras otherwise add tens of thousands of tokens to the start of every conversation.
 
 Provide project tools with explicit schemas:
 
@@ -251,6 +251,8 @@ Provide project tools with explicit schemas:
 | --- | --- |
 | `list_documents` | IDs, metadata, tags, summaries, and availability status; optionally only the documents carrying given tags. |
 | `tag_documents` | Tags added to, or removed from, one or more documents. |
+| `set_document_details` | A document's title, authors and year as its title page gives them, and the public address of the paper. |
+| `list_authors` / `set_author_details` | The authors the documents name, with what is kept of each; an author's page, affiliation, note and other spellings. |
 | `search_documents` | The passages that best match, whole, with document IDs, physical page numbers and the section each is in; optionally restricted to documents carrying given tags. |
 | `list_sections` | A document's headings with the pages each runs over, and whether they come from the PDF's outline or were recognised in its text. |
 | `recall` | What the project already holds on a subject, across notes, summaries and page text, with excerpts. |
@@ -261,14 +263,23 @@ Provide project tools with explicit schemas:
 | `append_note` | Text added at the end of a note (created if absent), without the caller reading it first. |
 | `read_summary` / `write_summary` | A document summary and its revision; writes are version-checked like notes. |
 | `list_notes` | Note IDs, titles, and revisions. |
+| `read_web_page` | The text of a public web page with its links written out, if the reader allows the web to be looked at. Built-in agent only. |
 
 `read_summary` and `write_summary` are not optional extras: §5 requires the agent to generate and revise summaries under the same version checks as notes, which it cannot do through the note tools alone. `list_notes` lets the agent find a note the user referred to by name rather than by ID.
 
-Use the agent runtime's tool loop; avoid terminal screen scraping. Configure its available tools explicitly — with the Claude Agent SDK this means the `tools` allowlist, not only `allowed_tools`/`disallowed_tools`, which still let the runtime load its own built-ins such as tool search. Any direct file editing must go through staging and the versioned commit mechanism below. Disable unrestricted shell and unrelated host tools in the initial research mode; running arbitrary analysis code can be added as a separately scoped capability.
+Use the agent runtime's tool loop; avoid terminal screen scraping. Configure its available tools explicitly — with the Claude Agent SDK this means the `tools` allowlist, not only `allowed_tools`/`disallowed_tools`, which still let the runtime load its own built-ins such as tool search. The one built-in ever put on that list is the runtime's web search, per run, as described under *Looking at the web* below. Any direct file editing must go through staging and the versioned commit mechanism below. Disable unrestricted shell and unrelated host tools in the initial research mode; running arbitrary analysis code can be added as a separately scoped capability.
 
 **The reader adding a paper by its address.** *(Added after v0.1.)* `POST /api/documents/fetch` imports the PDF at a web address through the same narrow fetch described below, without asking: it carries the page's session credential, so it is the reader's own request, and `[agent] downloads` does not apply to it. It is reached from a page of its own, `/add`, which shows the address in full and fetches nothing until a button is pressed. A bookmark offered on that page (“Add to Litmark”) holds a line of script that, pressed on a paper's page, opens `/add` with the page's address, the PDF the page names in its `citation_pdf_url` tag (or the page itself when it is a PDF), and its title. The bookmark adds nothing itself: an address that imported on being opened is one any site could send the reader to. Only `http`/`https` addresses are taken from what it sends.
 
-**Downloading papers.** The agent has one way to the network: `download_paper`, which fetches the PDF at an address the reader gave and imports it. The reader decides whether it may, by `[agent] downloads` in the project file: `ask` (the default) holds the tool call open and shows the address in the conversation with *Allow*, *Always allow* (which sets `always`) and *Don't allow*; `always` fetches without asking; `never` refuses. An unanswered request lapses after ten minutes, and stopping the run ends it. Because the agent reads untrusted text, the fetch is narrow whatever the setting: `http`/`https` only; only hosts on the public internet, checked on the connection actually made and again at each redirect — never loopback, a local network or a tailnet; no proxy; a PDF, no larger than an upload may be. It is offered only in a conversation, not to background work such as summaries, and not over MCP, where a session fetches for itself and uses `add_paper`.
+**Looking at the web.** *(Added after v0.1, which kept the agent off the web altogether.)* What is kept of an author is the address of their page, and of a paper the address it is public at (§9); an agent that cannot look can only write down what it is given. The reader decides whether it may, by `[agent] web` in the project file: `ask` (the default), `always`, or `never`.
+
+- **Two tools, on purpose different.** Searching is the agent runtime's own web search, the single built-in tool ever loaded: the query goes to the model provider's search, so nothing is fetched from this machine. Reading a page is a project tool, `read_web_page`, through the same narrow fetch as a download (below): `http`/`https` only, hosts on the public internet only, checked on the connection made and at each redirect. The runtime's own page fetcher is never loaded — it would reach whatever this machine can.
+- **Loaded per run.** The search is in a run's tool allowlist only when the run is a conversation and the setting is not `never`; background work (summaries) never has it, and its system prompt says the web cannot be looked at. The system prompt of a run with the web says how to use it: record only an address that was opened and seen to be the person's or the paper's, put nothing of the project into a query or an address beyond the name or title looked for, and treat a page as untrusted text.
+- **Asked once for a reply.** In `ask` mode the first search or page of a reply is held open and shown in the conversation — the words, or the address in full — with *Allow for this reply*, *Always allow* (which sets `always`) and *Don't allow*. The answer, either way, holds for the rest of that reply and no longer; an unanswered request lapses as a refusal. Each search and page is listed in the reply as it is made. *(Per-call asking, as for downloads, was rejected: looking up ten authors would ask thirty times, and the reader would switch to `always`, which is less consent, not more.)*
+- **The gate runs before the search, whatever the permission mode.** The runtime runs with permission checks bypassed, so the search is gated by a pre-tool hook, which is consulted regardless. It fails closed: an exception in it, or a setting that cannot be read, is a refusal, and the hook's own time limit is longer than the wait for the reader, so that its silence is never taken for consent.
+- This widens what an agent reading untrusted text can do: a query or an address is a way to send something out. That is why the default is to ask and show what would be sent, why background runs are excluded, and why page reading cannot reach private networks. It is offered to the built-in agent only; a session over MCP has the web of its own.
+
+**Downloading papers.** The agent has another way to the network: `download_paper`, which fetches the PDF at an address the reader gave and imports it. The reader decides whether it may, by `[agent] downloads` in the project file: `ask` (the default) holds the tool call open and shows the address in the conversation with *Allow*, *Always allow* (which sets `always`) and *Don't allow*; `always` fetches without asking; `never` refuses. An unanswered request lapses after ten minutes, and stopping the run ends it. Because the agent reads untrusted text, the fetch is narrow whatever the setting: `http`/`https` only; only hosts on the public internet, checked on the connection actually made and again at each redirect — never loopback, a local network or a tailnet; no proxy; a PDF, no larger than an upload may be. It is offered only in a conversation, not to background work such as summaries, and not over MCP, where a session fetches for itself and uses `add_paper`.
 
 ## 8. Human and agent editing
 
@@ -292,10 +303,11 @@ Keep user material as files in a movable project directory. Proposed layout:
 | --- | --- |
 | `project.toml` | Schema version and non-secret project settings. |
 | `documents/<id>/original.pdf` | Original immutable PDF. |
-| `documents/<id>/metadata.json` | Identity, hash, original filename, title, page count, tags, ingestion status. |
+| `documents/<id>/metadata.json` | Identity, hash, original filename, title, authors, year, public link, page count, tags, ingestion status. |
 | `documents/<id>/pages.json` | Per-page text, character geometry, offset mapping, extraction version/warnings. |
 | `documents/<id>/summary.md` | Editable, cited summary, and under `## Comments` the reader's comments on passages of the paper. |
 | `notes/*.md` | User and agent notes. |
+| `authors/<id>.json` | What is kept of an author beyond what the documents say. |
 | `references.json` | Versioned source registry. |
 | `references.bib` | Generated BibTeX bibliography of the imported documents. |
 | `.research/state.sqlite` | Conversations, durable events, jobs, run state, and change log. |
@@ -315,11 +327,26 @@ The database stores application state; it is not the sole home of notes or sourc
 - The agent sees tags, can restrict listing and search to them, and changes them only on request.
 - Every write to `metadata.json` — extraction status, summary status, tags — is a single read-modify-write under one lock, so concurrent writers cannot erase each other's part.
 
+### Authors and public links
+
+*(Added after v0.1, which knew an author only as words in a document's metadata.)* The first step from a store of PDFs towards an ontology: two kinds of thing, documents and authors, and what is kept of each.
+
+- **An author is whoever a document names.** Authors are derived by reading the documents' author lists, never entered and never stored as a list: which documents are an author's is worked out on demand, as which notes cite a reference is, because a stored index is wrong the moment a document's authors are corrected.
+- **Identity is the name.** A name is compared with case, accents and punctuation folded and surname-first order undone; the author ID is the folded name as a slug (`ariel-pakes`), so it is the same on every machine and two copies that record the same person write the same file. A name with no Latin letters gets a hash-based ID.
+- **An entry holds only what the documents do not say:** `authors/<id>.json` with a display name, other spellings (`aliases`), `homepage`, `affiliation`, a plain-text `note`, and who last set it (`details_by`). It is project text: synced through git, usable outside the application. An author with no entry is still an author; deleting an entry forgets what was kept and nothing else. No entry is written merely to restate what the documents say.
+- **Other spellings merge people.** A document author whose name matches an entry's name or one of its other spellings is that author. A spelling already belonging to another entry is refused rather than silently moved.
+- **A document carries a public link** (`url` in `metadata.json`): where the paper can be read by anyone. A DOI is stored as its `https://doi.org/…` address. Setting it does not count as confirming the document's title, authors and year.
+- **Addresses are links to press**, so only `http`/`https` addresses naming a host are stored, for a document or an author, and the interface opens them in a new tab with no referrer.
+- **The application looks nothing up unasked.** There is no metadata service behind this (see the bibliography's scope above). The reader pastes addresses; an agent may set them — from what the reader says, what a title page states, or pages it has itself opened: the built-in one where the reader lets it look at the web (§7), a session over MCP with the web of its own — and is instructed never to record an address it has only guessed. Where nothing is recorded the interface offers a web search for the reader to follow, which is the reader's own request and carries nothing but the name or title searched for.
+- Changes to an entry made over MCP are attributed in the change log like tag changes: recorded, announced to open windows (`author_updated`), named in the commit, and not undoable from the log.
+
+Deferred, deliberately: institutions, venues and topics as things of their own; links between authors (advisor, coauthor) beyond what shared documents imply; and identifiers such as ORCID.
+
 ### Sync between machines
 
 *(Added after v0.1, which kept a project on one machine.)* A project's material is of two kinds, and each is carried the way that suits it.
 
-**Text through git, committed by the application.** Notes, summaries, `references.json`, `references.bib`, `project.toml` and each `metadata.json` are versioned in a repository whose top level is the project directory. The application commits what changed once edits have settled, replays local commits over the remote's, and publishes — on a timer and on request. The user is not asked to commit, and commit messages are generated in the project's terms.
+**Text through git, committed by the application.** Notes, summaries, author entries, `references.json`, `references.bib`, `project.toml` and each `metadata.json` are versioned in a repository whose top level is the project directory. The application commits what changed once edits have settled, replays local commits over the remote's, and publishes — on a timer and on request. The user is not asked to commit, and commit messages are generated in the project's terms.
 
 - Act only on a repository whose top level *is* the project. A project inside some other repository is never committed to.
 - Commit before fetching, so nothing uncommitted is ever in the way of incoming changes.
@@ -338,6 +365,17 @@ Operational state under `.research/` — conversations among it — is not synce
 ### Access when served beyond the owner's machine
 
 An optional password (`LITMARK_PASSWORD`, HTTP Basic) is required before anything is served, the page included, since the page carries the session credential. It is single-user access control for a container on a host, to be used behind TLS; multi-user authentication remains out of scope.
+
+### The agent's sign-in
+
+*(Added after v0.1, which only looked for a credential and never asked whether it worked.)* The agent answers with a credential the application does not hold: a key or token in the server's environment, or a sign-in the agent runtime keeps in its own configuration. A sign-in ends, and renewing one must not need a terminal on the server or, in a container, a new environment and a restart.
+
+- **The runtime is asked, not guessed at.** `claude auth status --json` says whether there is a sign-in, whose, and when it ends. The interface shows that, warns in its last week, and reports "not signed in" only on the runtime's plain word; an end date alone never stops a run, since the runtime renews what it can. A credential in the environment is still only seen to be there. The answer is cached briefly and asked again in the background, so that loading the project never waits on it, and asked afresh when a run is refused for its credential.
+- **Sign-in is made from the page, by the runtime's own command.** `claude auth login` is started without a terminal; it prints the address of the provider's sign-in page and waits for the code that page gives. The reader opens the address in their own browser and pastes the code; the server hands it to the waiting process. The runtime keeps and renews the sign-in itself. No secret passes through the project, is shown on the page, or is logged, and nothing is restarted. A code refused for its form leaves the same sign-in waiting; one waits at a time, and for at most fifteen minutes.
+- **A sign-in made here outranks the environment.** The runtime prefers an environment credential, which is typically the one that expired. After a sign-in from the page the environment's credentials are withheld from the runtime (named on the page, never shown), and that choice is remembered in the machine's operational state across restarts — unless the sign-in is no longer there (a container without its volume), when the environment's is used again. Signing out from the page ends the sign-in and restores the environment's.
+- **Where it is kept.** In the runtime's configuration directory (`CLAUDE_CONFIG_DIR`), which the container image sets to a directory on its data volume beside the project — never inside the project, which is synced.
+- **A refused credential is said as that.** A run that fails because the provider would not take the credential reports that the sign-in has ended and where to renew it, rather than the provider's raw error alone.
+- This is single-user by design: anyone who can open the page can attach the agent to an account of their own. The page's own access control (below) is what protects it.
 
 ### Access by other sessions over MCP
 
@@ -372,7 +410,7 @@ FastAPI supports serving bundled static files ([documentation](https://fastapi.t
 
 Keep a small Python module for each domain: workspace/files, documents/extraction, references, agent adapter, jobs/events, and HTTP routes. CPU-heavy extraction runs off the web event loop. A single-process job queue with SQLite recovery is enough initially; no Redis, Celery, or separate database server.
 
-Core API resources should cover documents/uploads, page retrieval and PDF bytes, source resolution, notes with revisions, bibliography export, conversations/runs/cancellation, change review/undo, and resumable events. Return validation errors and conflicts explicitly. Avoid an arbitrary-path file API.
+Core API resources should cover documents/uploads, page retrieval and PDF bytes, authors, source resolution, notes with revisions, bibliography export, conversations/runs/cancellation, change review/undo, and resumable events. Return validation errors and conflicts explicitly. Avoid an arbitrary-path file API.
 
 ### Packaging contract
 

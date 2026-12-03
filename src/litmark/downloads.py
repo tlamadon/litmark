@@ -46,6 +46,8 @@ ANSWERS = (ALLOW, ALLOW_ALWAYS, DENY)
 
 # How long a request waits for the reader before the agent is told to move on.
 ASK_SECONDS = 600.0
+# How many replies' answers are remembered at once; older ones are let go.
+MAX_SETTLED = 400
 FETCH_SECONDS = 60.0
 MAX_REDIRECTS = 5
 CHUNK = 64 * 1024
@@ -169,19 +171,36 @@ class Fetched:
     url: str
 
 
-def fetch_pdf(url: str, *, max_bytes: int, timeout: float = FETCH_SECONDS) -> Fetched:
-    """Fetch the PDF at a public address. Raises ``InvalidInput`` with the reason."""
-    target = normalize(url)
-    request = urllib.request.Request(
-        target, headers={"User-Agent": USER_AGENT, "Accept": "application/pdf,*/*;q=0.5"}
-    )
+@dataclass
+class Got:
+    """What a public address answered with, before anything is made of it."""
+
+    data: bytes
+    url: str
+    headers: Message
+
+
+def fetch(
+    target: str,
+    *,
+    accept: str,
+    max_bytes: int,
+    too_large: str,
+    timeout: float = FETCH_SECONDS,
+) -> Got:
+    """Fetch what is at a public address, whatever it is. Raises ``InvalidInput``.
+
+    The one way out of the machine an agent's request has: a paper is fetched
+    through it, and so is a page the agent asks to read (`web.py`). Every rule
+    at the top of this module is kept here, for both.
+    """
+    check_url(target)
+    request = urllib.request.Request(target, headers={"User-Agent": USER_AGENT, "Accept": accept})
     try:
         with _opener().open(request, timeout=timeout) as response:
             declared = response.headers.get("Content-Length")
             if declared and declared.isdigit() and int(declared) > max_bytes:
-                raise InvalidInput(
-                    f"The file at {target} is larger than the {max_bytes // (1024 * 1024)} MB a paper may be."
-                )
+                raise InvalidInput(too_large)
             chunks: list[bytes] = []
             size = 0
             while True:
@@ -190,14 +209,9 @@ def fetch_pdf(url: str, *, max_bytes: int, timeout: float = FETCH_SECONDS) -> Fe
                     break
                 size += len(chunk)
                 if size > max_bytes:
-                    raise InvalidInput(
-                        f"The file at {target} is larger than the {max_bytes // (1024 * 1024)} MB a paper may be."
-                    )
+                    raise InvalidInput(too_large)
                 chunks.append(chunk)
-            data = b"".join(chunks)
-            final_url = response.geturl()
-            headers = response.headers
-            content_type = headers.get_content_type()
+            return Got(data=b"".join(chunks), url=response.geturl(), headers=response.headers)
     except InvalidInput:
         raise
     except urllib.error.HTTPError as exc:
@@ -212,12 +226,25 @@ def fetch_pdf(url: str, *, max_bytes: int, timeout: float = FETCH_SECONDS) -> Fe
     except (OSError, http.client.HTTPException) as exc:
         raise InvalidInput(f"{target} could not be fetched: {exc}.") from exc
 
-    if b"%PDF-" not in data[:1024]:
+
+def fetch_pdf(url: str, *, max_bytes: int, timeout: float = FETCH_SECONDS) -> Fetched:
+    """Fetch the PDF at a public address. Raises ``InvalidInput`` with the reason."""
+    target = normalize(url)
+    got = fetch(
+        target,
+        accept="application/pdf,*/*;q=0.5",
+        max_bytes=max_bytes,
+        too_large=(
+            f"The file at {target} is larger than the {max_bytes // (1024 * 1024)} MB a paper may be."
+        ),
+        timeout=timeout,
+    )
+    if b"%PDF-" not in got.data[:1024]:
         raise InvalidInput(
-            f"What {final_url} returned is not a PDF (it is {content_type}). "
+            f"What {got.url} returned is not a PDF (it is {got.headers.get_content_type()}). "
             "Give the address of the PDF file itself, not of a page about the paper."
         )
-    return Fetched(data=data, filename=_filename(final_url, headers), url=final_url)
+    return Fetched(data=got.data, filename=_filename(got.url, got.headers), url=got.url)
 
 
 @dataclass
@@ -240,6 +267,30 @@ class Permissions:
         self.wait_seconds = wait_seconds
         self._pending: dict[str, _Pending] = {}
         self._lock = threading.Lock()
+        # What the reader said of something asked once for a whole reply —
+        # looking at the web — so the reply's next search does not ask again.
+        self._settled: dict[tuple[str, str], bool] = {}
+        self._asking: dict[tuple[str, str], threading.Lock] = {}
+
+    def asking(self, run_id: str, what: str) -> threading.Lock:
+        """Held while a reply asks about one kind of thing: two steps of it ask once."""
+        with self._lock:
+            return self._asking.setdefault((run_id, what), threading.Lock())
+
+    def settle(self, run_id: str, what: str, allowed: bool) -> None:
+        """Keep the reader's answer for the rest of this reply."""
+        with self._lock:
+            if len(self._settled) > MAX_SETTLED:
+                # Replies long over: nothing asks on their behalf any more.
+                for key in list(self._settled)[: MAX_SETTLED // 2]:
+                    del self._settled[key]
+                    self._asking.pop(key, None)
+            self._settled[(run_id, what)] = allowed
+
+    def settled(self, run_id: str, what: str) -> bool | None:
+        """What was answered for this reply; ``None`` if nothing was asked yet."""
+        with self._lock:
+            return self._settled.get((run_id, what))
 
     def open(self, run_id: str, url: str) -> str:
         request_id = f"ask-{uuid.uuid4().hex[:12]}"

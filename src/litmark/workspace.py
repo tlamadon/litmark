@@ -26,6 +26,7 @@ SCHEMA_VERSION = 1
 PROJECT_FILE = "project.toml"
 DOCUMENTS_DIR = "documents"
 NOTES_DIR = "notes"
+AUTHORS_DIR = "authors"
 REFERENCES_FILE = "references.json"
 BIBLIOGRAPHY_FILE = "references.bib"
 STATE_DIR = ".research"
@@ -137,6 +138,11 @@ class Workspace:
     @property
     def notes_dir(self) -> Path:
         return self.root / NOTES_DIR
+
+    @property
+    def authors_dir(self) -> Path:
+        """What is kept of each author, a file apiece. Made when the first is."""
+        return self.root / AUTHORS_DIR
 
     @property
     def references_file(self) -> Path:

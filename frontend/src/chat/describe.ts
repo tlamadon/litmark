@@ -118,6 +118,35 @@ export function describeTool(entry: ToolEntry, names: Names): Activity {
       }
     }
 
+    case 'list_authors': {
+      const about = text(input.query)
+      return {
+        ...base,
+        verb: 'listed',
+        target: `${about ? `authors matching “${about}”` : 'the authors'}${count(result, 'author', 'authors')}`,
+      }
+    }
+
+    case 'set_author_details': {
+      const who = text(result?.name) || text(input.author)
+      // What was said of them, by what it is — not the address or the note itself.
+      const said = [
+        input.homepage !== undefined ? 'their page' : '',
+        input.affiliation !== undefined ? 'where they work' : '',
+        input.note !== undefined ? 'a note' : '',
+        input.name !== undefined ? 'their name' : '',
+        input.other_spellings !== undefined ? 'other spellings' : '',
+      ]
+        .filter(Boolean)
+        .join(', ')
+      return {
+        ...base,
+        tone: entry.finished && !entry.isError ? 'ok' : tone,
+        verb: entry.isError ? 'recorded — refused' : 'recorded',
+        target: said ? `${who} — ${said}` : who,
+      }
+    }
+
     case 'delete_note':
       return {
         ...base,
@@ -268,6 +297,34 @@ export function describeTool(entry: ToolEntry, names: Names): Activity {
         target: got ? names.document(got) : `a paper from ${shorten(host, 40)}`,
         detail: refusal ?? text(input.url),
         open: got ? { kind: 'document', documentId: got, page: 1 } : undefined,
+      }
+    }
+
+    case 'WebSearch': {
+      const query = text(input.query)
+      return {
+        ...base,
+        verb: !entry.finished ? 'searching the web for' : entry.isError ? 'web search — refused' : 'searched the web for',
+        target: `“${shorten(query, 70)}”`,
+        detail: refusal ?? (query.length > 70 ? query : undefined),
+      }
+    }
+
+    case 'read_web_page': {
+      const address = text(result?.url) || text(input.url)
+      let where = address
+      try {
+        const parsed = new URL(address)
+        where = `${parsed.hostname.replace(/^www\./, '')}${parsed.pathname.replace(/\/+$/, '')}`
+      } catch {
+        /* not an address: shown as it was given */
+      }
+      const title = text(result?.title)
+      return {
+        ...base,
+        verb: !entry.finished ? 'reading' : entry.isError ? 'web page — refused' : 'read',
+        target: title ? `${shorten(title, 50)} — ${shorten(where, 40)}` : shorten(where, 70),
+        detail: refusal ?? address,
       }
     }
 
@@ -437,7 +494,9 @@ export function transcriptOf(turn: Turn): TranscriptLine[] {
       case 'permission':
         lines.push({
           tone: 'notice',
-          text: `  ? download ${entry.url} — ${entry.answer ?? 'waiting for an answer'}`,
+          text: `  ? ${entry.action} ${entry.action === 'search' ? `“${entry.query}”` : entry.url} — ${
+            entry.answer ?? 'waiting for an answer'
+          }`,
         })
         break
     }

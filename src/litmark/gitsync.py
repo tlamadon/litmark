@@ -555,6 +555,8 @@ def _thing(path: str) -> tuple[str, str] | None:
         if parts[2] == "ink.json":
             return "ink", parts[1]
         return None
+    if parts[0] == "authors" and len(parts) == 2 and path.endswith(".json"):
+        return "author", parts[-1][: -len(".json")]
     if parts[0] == "skills" and path.endswith(".md"):
         return "skill", parts[-1][: -len(".md")]
     if path == "references.json":
@@ -590,7 +592,7 @@ def describe_changes(changed: list[tuple[str, str]]) -> str:
     verbs = {"added": "Add", "edited": "Update", "deleted": "Remove"}
     plural = {
         "note": "notes", "summary": "summaries", "paper": "papers", "file": "files",
-        "skill": "skills",
+        "skill": "skills", "author": "authors",
         "references": "references", "bibliography": "bibliography", "settings": "settings",
     }
     phrases: list[str] = []

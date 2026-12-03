@@ -57,7 +57,46 @@ export interface SetupFacts {
     ready: boolean
     message: string
     missing?: 'sdk' | 'runtime' | 'credentials' | null
+    /** Its sign-in, as its runtime tells of it; absent where that was not asked. */
+    account?: AccountFacts | null
   } | null
+  /** The time it is, where it is not now: when a sign-in ends is said from it. */
+  now?: number
+}
+
+/** What of the agent's sign-in is needed here: an `AgentAccount` has it. */
+export interface AccountFacts {
+  known: boolean
+  signed_in: boolean
+  by: 'environment' | 'sign-in' | null
+  email: string | null
+  expires_at: string | null
+  environment: readonly string[]
+  set_aside: readonly string[]
+}
+
+/** How near its end a sign-in has to be for the page to say so unasked. */
+export const ENDS_SOON_DAYS = 7
+
+/**
+ * When a sign-in ends, as it is said: in how many whole days, and on what
+ * date. Null where nothing is known of its end — a key, a token, no sign-in.
+ */
+export function signInEnds(
+  account: AccountFacts | null | undefined,
+  now: number = Date.now(),
+): { days: number; on: string; soon: boolean; over: boolean } | null {
+  if (!account?.known || !account.signed_in || !account.expires_at) return null
+  const at = Date.parse(account.expires_at)
+  if (Number.isNaN(at)) return null
+  const days = Math.floor((at - now) / 86_400_000)
+  const on = new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+  return { days, on, soon: at > now && days < ENDS_SOON_DAYS, over: at <= now }
+}
+
+/** "in 3 days", "tomorrow", "today": how far off the end of a sign-in is. */
+export function inDays(days: number): string {
+  return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`
 }
 
 /** Where the agent's own documentation is. */
@@ -69,7 +108,7 @@ const AGENT_DOCS = 'https://code.claude.com/docs/en/agent-sdk/python'
  * three things, each put right somewhere else — where the server is
  * installed, or in its environment.
  */
-function agentItem(agent: SetupFacts['agent'], root: string): SetupItem {
+function agentItem(agent: SetupFacts['agent'], root: string, now?: number): SetupItem {
   const name = 'Agent'
   if (!agent) {
     return {
@@ -78,6 +117,34 @@ function agentItem(agent: SetupFacts['agent'], root: string): SetupItem {
       state: 'off',
       says: 'Not known yet',
       how: 'What the server says of its agent has not arrived.',
+    }
+  }
+  const account = agent.account?.known ? agent.account : null
+  if (agent.ready && account?.by === 'sign-in') {
+    // Its own sign-in, which has an end: said, and said loudly when it is near.
+    const ends = signInEnds(account, now)
+    const who = account.email ? ` as ${account.email}` : ''
+    const instead =
+      account.set_aside.length > 0
+        ? ` It is used in place of \`${account.set_aside.join('`, `')}\`, which the server was started with.`
+        : ''
+    return {
+      key: 'agent',
+      name,
+      state: ends?.over ? 'problem' : ends?.soon ? 'partial' : 'on',
+      marked: ends?.over ? 'Its sign-in has ended' : ends?.soon ? 'Its sign-in ends soon' : undefined,
+      says: ends?.over
+        ? `Signed in${who}, but the sign-in ended on ${ends.on}`
+        : ends?.soon
+          ? `Ready, signed in${who} — the sign-in ends ${inDays(ends.days)}`
+          : `Ready: signed in${who}`,
+      how:
+        (ends
+          ? ends.over
+            ? 'Sign in again below: what is asked will be refused until then.'
+            : `The sign-in is kept where the server runs, and ends on ${ends.on}. Sign in again below at any time before then; nothing has to be started again.`
+          : 'The sign-in is kept where the server runs. Sign in again below at any time; nothing has to be started again.') +
+        instead,
     }
   }
   if (agent.ready) {
@@ -92,7 +159,9 @@ function agentItem(agent: SetupFacts['agent'], root: string): SetupItem {
         : 'Ready: it answers questions and summarizes the papers you import',
       how: standIn
         ? 'The server was started with the stand-in (`--backend fake`). Start it without that to use Claude.'
-        : 'It answers with the credential in the server’s environment, which is seen to be there and not tried: one that is refused shows when something is asked.',
+        : account?.by === 'environment'
+          ? `It answers with \`${account.environment.join('`, `')}\`, which the server was started with. That is seen to be there and not tried: one that is refused shows when something is asked. A sign-in made below is used instead of it.`
+          : 'It answers with the credential in the server’s environment, which is seen to be there and not tried: one that is refused shows when something is asked.',
     }
   }
   if (agent.missing === 'sdk') {
@@ -121,8 +190,10 @@ function agentItem(agent: SetupFacts['agent'], root: string): SetupItem {
       key: 'agent',
       name,
       state: 'partial',
-      says: 'Installed, with no credential to answer with',
-      how: 'Give the server one in its environment and start it again. An API key; or, to use a Claude subscription where no browser can sign in — a container — the token that `claude setup-token` prints. It is never kept in the project.',
+      says: account ? 'Installed, and not signed in' : 'Installed, with no credential to answer with',
+      how: account
+        ? 'Sign in below with a Claude subscription: nothing has to be started again. Or give the server a credential in its environment — an API key, or the token `claude setup-token` prints — and start it again. Neither is kept in the project.'
+        : 'Give the server one in its environment and start it again. An API key; or, to use a Claude subscription where no browser can sign in — a container — the token that `claude setup-token` prints. It is never kept in the project.',
       code:
         '# an API key\n' +
         'export ANTHROPIC_API_KEY=…\n' +
@@ -276,5 +347,5 @@ export function setupItems(facts: SetupFacts): SetupItem[] {
     open: { what: 'skill', label: 'Open the skill' },
   }
 
-  return [agentItem(facts.agent, root), bookmark, mcp, storage, git, skill]
+  return [agentItem(facts.agent, root, facts.now), bookmark, mcp, storage, git, skill]
 }

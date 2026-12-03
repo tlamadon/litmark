@@ -1378,6 +1378,99 @@ button.tag:hover {
   padding: 0.1rem 0.5rem 0.3rem;
 }
 
+/* A link out of the application — an author's page, a paper where it is
+   public — marked as one, and kept to a line. */
+.outside {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* Who wrote the paper that is open: each a way to what is kept of them, with
+   the way to their own page beside it where that is known. */
+.paper-authors {
+  list-style: none;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.75rem;
+}
+
+.paper-authors li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.paper-authors .outside {
+  font-size: 0.76rem;
+  color: var(--muted-strong);
+}
+
+.about .paper-link {
+  display: flex;
+  min-width: 0;
+}
+
+/* One author, in the library: what is kept of them, then their papers. */
+.author-entry .author-name {
+  margin: 0.2rem 0 0.1rem;
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.author-entry .author-fact,
+.author-entry .author-note {
+  margin: 0.1rem 0;
+  max-width: 42rem;
+}
+
+.author-entry .author-fact .outside {
+  font-size: inherit;
+}
+
+.author-entry .author-fact .none {
+  color: var(--muted);
+}
+
+.author-entry .author-note {
+  white-space: pre-wrap;
+  color: var(--muted-strong);
+}
+
+.author-entry .author-actions,
+.author-entry .author-form,
+.author-entry .conv-confirm {
+  padding-left: 0;
+  padding-right: 0;
+  margin: 0.3rem 0 0.2rem;
+}
+
+.author-entry .author-form {
+  max-width: 28rem;
+}
+
+.details-form textarea {
+  width: 100%;
+  font: inherit;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--ink);
+  resize: vertical;
+}
+
+.card.author .card-tags,
+.card.paper .card-tags .outside {
+  min-width: 0;
+}
+
 .details-form {
   display: grid;
   gap: 0.3rem;
@@ -3269,27 +3362,8 @@ button.tag:hover {
   font-weight: 600;
 }
 
-.downloads-setting {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-size: 0.74rem;
-  color: var(--muted);
-}
-
-.downloads-setting select {
-  font-size: 0.74rem;
-  padding: 0.05rem 0.15rem;
-  border: 1px solid var(--rule);
-  border-radius: 5px;
-  background: var(--bg);
-  color: var(--muted-strong);
-}
-
 .agent-wrap {
   flex: none;
-  position: relative;
 }
 
 .composer-actions .agent-button {
@@ -3313,13 +3387,16 @@ button.tag:hover {
   border-color: var(--muted);
 }
 
-/* Opens upward: the composer sits at the foot of the panel. */
+/* Opens upward: the composer sits at the foot of the panel. From the start of
+   the row its button is in, not from the button, which is near the row's end:
+   the menu is as wide as a narrow chat, and has to stay inside it. */
 .agent-menu {
   position: absolute;
   bottom: calc(100% + 4px);
   left: 0;
   z-index: 30;
   min-width: 13rem;
+  max-width: 100%;
   max-height: min(70vh, 30rem);
   overflow: auto;
   background: var(--panel);
@@ -3359,6 +3436,40 @@ button.tag:hover {
   flex: none;
   width: 0.9rem;
   color: var(--accent);
+}
+
+/* What the agent may do: a name, and the three answers side by side. */
+.agent-leave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.2rem 0.5rem;
+  white-space: nowrap;
+}
+
+.agent-leave .mode-tabs {
+  flex: none;
+  font-size: 0.78rem;
+}
+
+/* The composer's own rule for a button would undo the tabs': theirs again. */
+.composer-actions .agent-leave .mode-tabs button {
+  padding: 0.1rem 0.5rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted-strong);
+}
+
+.composer-actions .agent-leave .mode-tabs button + button {
+  border-left: 1px solid var(--rule);
+}
+
+.composer-actions .agent-leave .mode-tabs button.on {
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .turn-working {
@@ -3930,6 +4041,7 @@ button.tag:hover {
 }
 
 .composer-actions {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.4rem;
@@ -5155,9 +5267,13 @@ button.turn-selection:hover {
   flex: 1 1 auto;
 }
 
+/* Three of them, each kept to a line with its count: where they and the
+   button beside them do not fit a row, the button goes under. */
 .shell.phone .library-tools .mode-tabs button {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-height: 2.75rem;
+  padding: 0 0.5rem;
+  white-space: nowrap;
 }
 
 .shell.phone .library-tools .import {
@@ -6051,6 +6167,56 @@ button.import.filters.on {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: all;
+}
+
+/* Signing the agent in: a button, then two steps and the code to paste. */
+.agent-sign-in {
+  margin: 0 0 0.5rem;
+}
+
+.agent-sign-in .sign-in-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.agent-sign-in button:not(.link) {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 0.25rem 0.8rem;
+  background: var(--accent-soft);
+  font: inherit;
+}
+
+.agent-sign-in button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.agent-sign-in ol {
+  margin: 0 0 0.5rem;
+  padding-left: 1.3rem;
+}
+
+.agent-sign-in li + li {
+  margin-top: 0.4rem;
+}
+
+.agent-sign-in label {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.agent-sign-in input {
+  width: 100%;
+  max-width: 28rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 0.92em var(--mono);
 }
 
 .setup-how select {

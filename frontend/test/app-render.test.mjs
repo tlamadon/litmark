@@ -247,6 +247,20 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
       })
       return { ok: true, status: 204, text: async () => '' }
     }
+    // What the agent may do beyond the project is kept with the project.
+    if (init.method === 'PUT' && path === '/api/settings') {
+      const change = JSON.parse(init.body)
+      window.leaves.push(change)
+      const before = routes.get('/api/state')
+      const settings = { downloads: 'ask', web: 'ask', ...before.settings, ...change }
+      routes.set('/api/state', { ...before, settings })
+      // The server announces it, and every window reads the state again.
+      setTimeout(
+        () => window.sources.at(-1)?.emit({ seq: 900 + window.leaves.length, type: 'settings_updated', ...settings }),
+        0,
+      )
+      return { ok: true, status: 200, text: async () => JSON.stringify(settings) }
+    }
     // What answers in a session is kept with its conversation too.
     const agentOf = /^\/api\/conversations\/([^/]+)\/agent$/.exec(path)
     if (init.method === 'PUT' && agentOf) {
@@ -327,6 +341,7 @@ function buildDom({ serverToken = 'test-token', routes = ROUTES, width = null, h
   window.requests = []
   window.views = []
   window.choices = []
+  window.leaves = []
   window.sources = []
   class FakeEventSource {
     constructor(url) {
@@ -428,7 +443,7 @@ test('the built application bundle runs and renders without throwing', async (t)
   assert.equal(root.querySelector('.cm-content'), null, 'something was opened unasked')
   assert.deepEqual(
     [...root.querySelectorAll('.library .mode-tabs button')].map((node) => node.textContent),
-    ['Papers 1', 'Notes 1'],
+    ['Papers 1', 'Notes 1', 'Authors 0'],
   )
 
   // Where the project stands with git is said in the top bar.
@@ -454,7 +469,36 @@ test('the built application bundle runs and renders without throwing', async (t)
   assert.ok((agentButton.textContent ?? '').includes('haiku · low'), agentButton.textContent)
   agentButton.click()
   await new Promise((resolve) => setTimeout(resolve, 20))
-  const options = [...root.querySelectorAll('.agent-menu [role="menuitemradio"]')]
+  // In the same menu, and first in it: what the agent may do beyond the
+  // project — look at the web, download a paper — each asked about until said
+  // otherwise. Nothing else in the composer sets them.
+  assert.equal(root.querySelector('.composer [data-setting="downloads"]'), null, 'downloads have a control of their own')
+  const leave = () =>
+    [...root.querySelectorAll('.agent-menu .agent-leave')].map((row) => [
+      row.querySelector('.agent-leave-name').textContent,
+      [...row.querySelectorAll('button')].map((node) => node.textContent),
+      row.querySelector('button[aria-checked="true"]')?.dataset.mode,
+    ])
+  assert.deepEqual(leave(), [
+    ['Web search', ['ask', 'always', 'never'], 'ask'],
+    ['Downloads', ['ask', 'always', 'never'], 'ask'],
+  ])
+  root.querySelector('.agent-menu [data-leave="web"][data-mode="always"]').click()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.deepEqual(window.leaves, [{ web: 'always' }])
+  // Left open, since the two are often set together; and the button says the web is on.
+  assert.deepEqual(leave().map((row) => row[2]), ['always', 'ask'])
+  assert.ok((agentButton.textContent ?? '').includes('haiku · low · web'), agentButton.textContent)
+  root.querySelector('.agent-menu [data-leave="downloads"][data-mode="never"]').click()
+  root.querySelector('.agent-menu [data-leave="web"][data-mode="never"]').click()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.deepEqual(window.leaves.slice(1), [{ downloads: 'never' }, { web: 'never' }])
+  assert.ok((agentButton.textContent ?? '').includes('haiku · low · no web'), agentButton.textContent)
+  // What is already so is not said again.
+  root.querySelector('.agent-menu [data-leave="web"][data-mode="never"]').click()
+  assert.equal(window.leaves.length, 3)
+
+  const options = [...root.querySelectorAll('.agent-menu .agent-option[role="menuitemradio"]')]
   assert.deepEqual(
     options.map((node) => (node.textContent ?? '').replace('✓', '').trim()),
     ['Default (claude-opus-5)', 'opus', 'sonnet', 'haiku', 'Other…', 'Default', 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -1139,11 +1183,13 @@ test('the library, what is open, and the panel about it', async (t) => {
   assert.equal(root.querySelector('.settings h2')?.textContent, 'Settings')
   assert.deepEqual(
     [...root.querySelectorAll('.settings .setup-item')].map((item) => item.dataset.setup),
-    ['agent', 'skill', 'downloads', 'bookmark', 'mcp', 'storage', 'git'],
+    ['agent', 'skill', 'web', 'downloads', 'bookmark', 'mcp', 'storage', 'git'],
   )
-  // The agent here is ready; and whether it may fetch a paper is set from this page.
+  // The agent here is ready; and whether it may look at the web, or fetch a
+  // paper from it, is set from this page too.
   assert.equal(root.querySelector('.settings .setup-item[data-setup="agent"]').dataset.state, 'on')
   assert.equal(root.querySelector('.settings [data-action="settings-downloads"]').value, 'ask')
+  assert.equal(root.querySelector('.settings [data-action="settings-web"]').value, 'ask')
   // The summarizing skill is said to have been learned from the reader, as
   // here it has, and is a press away: opened in a workspace — this page is in
   // none — as the text on show there, not under where something is opened from.
@@ -1198,6 +1244,341 @@ test('the library, what is open, and the panel about it', async (t) => {
   )
   assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Levinsohn & Petrin (2003)')
   assert.equal(root.querySelector('.library'), null, 'where something is opened from is over the paper')
+  assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
+})
+
+test('the agent is signed in again from the settings page, before its sign-in ends', async (t) => {
+  const PAGE = 'https://claude.ai/oauth/authorize?code=true&state=xyz'
+  const account = (over = {}) => ({
+    known: true,
+    signed_in: true,
+    method: 'claude.ai',
+    by: 'sign-in',
+    email: 'reader@example.org',
+    organization: null,
+    plan: 'max',
+    // Three days and a half from now: said as "in 3 days".
+    expires_at: new Date(Date.now() + 3.5 * 86_400_000).toISOString(),
+    environment: [],
+    set_aside: [],
+    signing_in: null,
+    // Made at a terminal where the server runs, as on a workstation: not this page's to end.
+    made_here: false,
+    ...over,
+  })
+  const routes = new Map(ROUTES)
+  routes.set('/api/state', { ...STATE, agent: { ...STATE.agent, account: account() } })
+  routes.set('/api/agent/account', account())
+  routes.set('/api/agent/sign-in', { url: PAGE, expires_in_seconds: 900 })
+  routes.set('/api/skills/summary', { name: 'summary', text: '# How\n', revision: 'r', customised: false })
+  const dom = buildDom({ routes })
+  const { window } = dom
+  t.after(() => window.close())
+  // The stand-in for the server takes one code, refuses one for how it looks, and says so.
+  const handed = []
+  const renewed = account({ made_here: true, expires_at: new Date(Date.now() + 400 * 86_400_000).toISOString() })
+  const ask = window.fetch
+  window.fetch = async (input, init = {}) => {
+    const path = String(typeof input === 'string' ? input : input.url).split('?')[0]
+    if (init.method === 'POST' && path === '/api/agent/sign-in/code') {
+      const { code } = JSON.parse(init.body)
+      handed.push(code)
+      if (!code.includes('#')) {
+        routes.set('/api/agent/account', account({ signing_in: { url: PAGE } }))
+        return { ok: false, status: 422, text: async () => JSON.stringify({ error: { code: 'invalid_input', message: 'That doesn\'t look like the full code.' } }) }
+      }
+      routes.set('/api/agent/account', renewed)
+      routes.set('/api/state', { ...routes.get('/api/state'), agent: { ...STATE.agent, account: renewed } })
+      routes.set(path, renewed)
+    }
+    return ask(input, init)
+  }
+  const errors = []
+  window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+  window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  const type = (input, value) => {
+    input.value = value
+    input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  }
+  await settle(300)
+  const root = window.document.getElementById('app')
+
+  // ---- said in the bar while there is still time, and a press from where it is put right.
+  const badge = root.querySelector('.topbar [data-action="agent-settings"]')
+  assert.equal(badge?.dataset.reason, 'sign-in-ending')
+  assert.equal(badge.textContent, 'Agent sign-in ends in 3 days')
+  click(badge)
+  await settle(300)
+  assert.equal(window.location.pathname, '/settings')
+  const agent = () => root.querySelector('.settings .setup-item[data-setup="agent"]')
+  assert.equal(agent().dataset.state, 'partial')
+  assert.equal(
+    agent().querySelector('.setup-says').textContent,
+    'Ready, signed in as reader@example.org — the sign-in ends in 3 days',
+  )
+  // A sign-in made at a terminal is not this page's to end: no way to is offered.
+  assert.equal(agent().querySelector('[data-action="agent-sign-out"]'), null)
+  assert.equal(agent().querySelector('.sign-in-steps'), null, 'a sign-in was begun unasked')
+  assert.ok(!window.requests.includes('POST /api/agent/sign-in'))
+
+  // ---- two steps: a page to open, where the reader is, and a code to bring back.
+  const begin = agent().querySelector('[data-action="agent-sign-in"]')
+  assert.equal(begin.textContent, 'Sign in again')
+  click(begin)
+  await settle(100)
+  assert.ok(window.requests.includes('POST /api/agent/sign-in'))
+  const page = agent().querySelector('[data-action="agent-sign-in-page"]')
+  assert.equal(page.getAttribute('href'), PAGE)
+  assert.equal(page.getAttribute('target'), '_blank')
+  assert.equal(page.getAttribute('rel'), 'noopener noreferrer')
+  const finish = agent().querySelector('[data-action="agent-sign-in-finish"]')
+  assert.equal(finish.disabled, true, 'there is nothing to hand over yet')
+
+  // A code that is not all of it is said to be so, and the same sign-in still waits.
+  type(agent().querySelector('.sign-in-steps input'), '  half-of-it ')
+  await settle(50)
+  agent().querySelector('.sign-in-steps').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle(150)
+  assert.match(agent().querySelector('.conv-problem').textContent, /full code/)
+  assert.ok(agent().querySelector('.sign-in-steps'), 'the sign-in was let go of over a mistyped code')
+
+  type(agent().querySelector('.sign-in-steps input'), 'whole#code')
+  await settle(50)
+  agent().querySelector('.sign-in-steps').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle(300)
+  // Handed over as typed, without what was around it.
+  assert.deepEqual(handed, ['half-of-it', 'whole#code'])
+  assert.equal(agent().querySelector('.sign-in-steps'), null)
+  assert.equal(agent().querySelector('.conv-problem'), null)
+  assert.equal(agent().dataset.state, 'on')
+  assert.equal(agent().querySelector('.setup-says').textContent, 'Ready: signed in as reader@example.org')
+  // Made from this page now, it can be ended from it.
+  assert.ok(agent().querySelector('[data-action="agent-sign-out"]'))
+
+  // ---- back at work, the bar has nothing to say of it.
+  click(root.querySelector('.settings [data-action="settings-back"]'))
+  await settle(300)
+  assert.equal(root.querySelector('.topbar [data-action="agent-settings"]'), null)
+  assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
+})
+
+test('authors: who wrote a paper, what is kept of them, and the way to their page', async (t) => {
+  const paper = (id, label, title, more) => ({
+    ...STATE.documents[0],
+    document_id: id,
+    display_title: title,
+    title,
+    label,
+    tags: [],
+    ...more,
+  })
+  const olley = { author_id: 'steven-olley', name: 'Steven Olley' }
+  const pakes = { author_id: 'ariel-pakes', name: 'Ariel Pakes' }
+  const kept = (who, more) => ({
+    ...who,
+    aliases: [],
+    homepage: null,
+    affiliation: null,
+    note: null,
+    details_by: null,
+    recorded: false,
+    document_ids: [],
+    ...more,
+  })
+  const state = {
+    ...STATE,
+    documents: [
+      paper('doc-002', 'Olley & Pakes (1996)', 'The Dynamics of Productivity', {
+        authors: 'Steven Olley and Ariel Pakes',
+        author_list: [olley, pakes],
+        year: 1996,
+        url: 'https://doi.org/10.2307/2171831',
+      }),
+      paper('doc-003', 'Pakes (1991)', 'Dynamic Structural Models', {
+        authors: 'Ariel Pakes',
+        author_list: [pakes],
+        year: 1991,
+        url: null,
+      }),
+    ],
+    // By surname, as the server gives them.
+    authors: [
+      kept(olley, { document_ids: ['doc-002'] }),
+      kept(pakes, {
+        homepage: 'https://scholar.harvard.edu/pakes',
+        affiliation: 'Harvard University',
+        details_by: 'user',
+        recorded: true,
+        document_ids: ['doc-002', 'doc-003'],
+      }),
+    ],
+  }
+  const routes = new Map(ROUTES)
+  routes.set('/api/state', state)
+  routes.set('/api/documents/doc-002/summary', { document_id: 'doc-002', text: '## Summary\n\nA dynamic model.\n', revision: 'rev-2', status: 'ready' })
+  routes.set('/api/related?paper', { notes: [], mentions: [], mentioned_by: [], same_tags: [] })
+  routes.set('/api/changes', {
+    changes: [
+      { change_id: 'chg-9', target_kind: 'author', target_id: 'ariel-pakes', origin: 'mcp:claude-code', summary: 'Set details: Ariel Pakes', base_revision: null, new_revision: null, undoable: false, undone_at: null, created_at: '2026-01-01T00:00:05Z' },
+    ],
+  })
+  const dom = buildDom({ routes })
+  const { window } = dom
+  t.after(() => window.close())
+  // What is said of an author is sent as it was typed, and then the authors are read again.
+  const said = []
+  const ask = window.fetch
+  window.fetch = async (input, init = {}) => {
+    const path = String(typeof input === 'string' ? input : input.url).split('?')[0]
+    if (init.method === 'PUT' && path.startsWith('/api/authors/')) {
+      const details = JSON.parse(init.body)
+      said.push([path, details])
+      const before = routes.get('/api/state')
+      const authors = before.authors.map((author) =>
+        `/api/authors/${author.author_id}` === path ? { ...author, ...details, recorded: true } : author,
+      )
+      routes.set('/api/state', { ...before, authors })
+      routes.set(path, authors.find((author) => `/api/authors/${author.author_id}` === path))
+    }
+    return ask(input, init)
+  }
+  const errors = []
+  window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+  window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  const type = (input, value) => {
+    input.value = value
+    input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  }
+  await settle(300)
+  const root = window.document.getElementById('app')
+  const cards = (kind) =>
+    [...root.querySelectorAll(`.library .card.${kind}`)].map((card) => [
+      card.querySelector('strong')?.textContent,
+      card.querySelector('.card-title')?.textContent ?? null,
+    ])
+  // A link out of the application: where it goes, and that it tells the site nothing.
+  const outside = (node) => {
+    assert.ok(node, 'no link out')
+    assert.equal(node.getAttribute('target'), '_blank')
+    assert.equal(node.getAttribute('rel'), 'noopener noreferrer')
+    return node.getAttribute('href')
+  }
+
+  // ---- the library has the authors beside the papers and the notes: nobody
+  // entered them, the papers name them.
+  assert.deepEqual(
+    [...root.querySelectorAll('.library .mode-tabs button')].map((node) => node.textContent),
+    ['Papers 2', 'Notes 1', 'Authors 2'],
+  )
+  assert.deepEqual(cards('author'), [], 'the authors are on their own tab')
+  click(root.querySelector('.library [data-show="authors"]'))
+  await settle(50)
+  assert.deepEqual(cards('author'), [
+    ['Steven Olley', null],
+    ['Ariel Pakes', 'Harvard University'],
+  ])
+  assert.deepEqual(cards('paper'), [])
+  // An author whose page is known is one press from it, from the list itself.
+  const pakesCard = root.querySelector('.card.author[data-author="ariel-pakes"]')
+  assert.equal(outside(pakesCard.querySelector('a.outside')), 'https://scholar.harvard.edu/pakes')
+  assert.ok(pakesCard.textContent.includes('2 papers'), pakesCard.textContent)
+  assert.equal(root.querySelector('.card.author[data-author="steven-olley"] a.outside'), null)
+
+  // What is typed finds an author with the papers and the notes, by where they work too.
+  type(root.querySelector('.library-tools input'), 'harvard')
+  await settle(50)
+  assert.deepEqual([cards('paper'), cards('author')], [[], [['Ariel Pakes', 'Harvard University']]])
+  type(root.querySelector('.library-tools input'), 'dynamics')
+  await settle(50)
+  assert.equal(cards('paper').length, 1)
+  assert.equal(root.querySelector('[data-section="authors"]'), null, 'authors are listed where none matched')
+  type(root.querySelector('.library-tools input'), '')
+  await settle(50)
+
+  // ---- one author: nothing kept of Olley yet, so what there is to do is fill it in.
+  click(root.querySelector('.card.author[data-author="steven-olley"] .card-open'))
+  await settle(50)
+  const entry = () => root.querySelector('.library .author-entry')
+  assert.equal(entry()?.querySelector('.author-name')?.textContent, 'Steven Olley')
+  // No page is recorded: the way to look for one, with a paper of theirs to tell a namesake by.
+  const lookup = new URL(outside(entry().querySelector('.author-fact a.outside')))
+  assert.equal(lookup.searchParams.get('q'), 'Steven Olley "The Dynamics of Productivity"')
+  // Their papers, each with where it is public.
+  assert.deepEqual(cards('paper'), [['Olley & Pakes (1996)', 'The Dynamics of Productivity']])
+  assert.equal(outside(entry().querySelector('.card.paper a.outside')), 'https://doi.org/10.2307/2171831')
+  const form = entry().querySelector('form.author-form')
+  assert.ok(form, 'nothing to fill in')
+  const [homepage, affiliation] = form.querySelectorAll('input')
+  type(homepage, 'https://example.org/olley')
+  type(affiliation, 'US Census Bureau')
+  await settle(50)
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  // Only what was changed is said.
+  assert.deepEqual(said, [
+    ['/api/authors/steven-olley', { homepage: 'https://example.org/olley', affiliation: 'US Census Bureau' }],
+  ])
+  assert.equal(entry().querySelector('form'), null, 'the form stayed open')
+  assert.equal(outside(entry().querySelector('.author-fact a.outside')), 'https://example.org/olley')
+  assert.ok(entry().textContent.includes('US Census Bureau'))
+  assert.ok(entry().querySelector('[data-action="forget-author"]'), 'what is kept cannot be taken away')
+
+  // ---- from a paper: who wrote it, each a way to what is kept of them and to their page.
+  click(entry().querySelector('.card.paper .card-open'))
+  await settle(300)
+  assert.equal(root.querySelector('.library'), null)
+  click(root.querySelector('aside.source [data-action="about"]'))
+  await settle(50)
+  const about = root.querySelector('aside.source .about-pop')
+  assert.equal(about?.querySelector('.about strong')?.textContent, 'Olley & Pakes (1996)')
+  const writers = [...about.querySelectorAll('.paper-authors li')]
+  assert.deepEqual(
+    writers.map((item) => [item.querySelector('button').textContent, item.querySelector('a.outside')?.getAttribute('href') ?? null]),
+    [
+      ['Steven Olley', 'https://example.org/olley'],
+      ['Ariel Pakes', 'https://scholar.harvard.edu/pakes'],
+    ],
+  )
+  assert.equal(outside(about.querySelector('.paper-link a.outside')), 'https://doi.org/10.2307/2171831')
+  // An edit to an author made from elsewhere is in the record, under their name.
+  about.querySelector('details.changes').open = true
+  const edit = about.querySelector('details.changes li')
+  assert.ok(edit.textContent.includes('Ariel Pakes') && edit.textContent.includes('claude-code'), edit.textContent)
+  // The public link is set with the rest of what the paper is.
+  click([...about.querySelectorAll('.entry-actions button')].find((button) => button.textContent === 'Details'))
+  await settle(50)
+  const fields = [...about.querySelectorAll('.details-form label')].map((label) => label.firstChild.textContent.trim())
+  assert.deepEqual(fields, ['Authors', 'Year', 'Title', 'Public link'])
+  assert.equal(about.querySelector('.details-form label:last-of-type input').value, 'https://doi.org/10.2307/2171831')
+
+  // A name pressed goes to that author, in the library; the paper keeps its place underneath.
+  click(writers[1].querySelector('button'))
+  await settle(100)
+  assert.equal(root.querySelector('.about-pop'), null, 'what goes with the paper stayed down')
+  assert.equal(entry()?.dataset.author, 'ariel-pakes')
+  assert.equal(entry().querySelector('.author-name').textContent, 'Ariel Pakes')
+  assert.deepEqual(cards('paper').map(([name]) => name), ['Olley & Pakes (1996)', 'Pakes (1991)'])
+  // A paper nobody has recorded the address of: the way to look for one.
+  const second = entry().querySelector('.card.paper[data-document="doc-003"] a.outside')
+  assert.equal(new URL(outside(second)).searchParams.get('q'), '"Dynamic Structural Models" Ariel Pakes')
+  // Something is kept of Pakes: it is shown, and changed only when asked.
+  assert.equal(entry().querySelector('form'), null)
+  click(entry().querySelector('[data-action="all-authors"]'))
+  await settle(50)
+  assert.equal(entry(), null)
+  assert.equal(cards('author').length, 2)
+  // Left and come back to, the library is on the papers again, not on an author.
+  click(root.querySelector('[data-action="library"]'))
+  await settle(100)
+  click(root.querySelector('[data-action="library"]'))
+  await settle(100)
+  assert.equal(cards('paper').length, 2)
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 

@@ -413,3 +413,45 @@ test('a request to download waits in the turn, then shows how it was settled', (
   const same = applyEvent(turns, durable('permission_resolved', { ...run, request_id: 'ask-9', answer: 'allow' }))
   assert.equal(same[0].entries.at(-1).answer, 'deny')
 })
+
+test('leave to look at the web is asked with what would be sent, and old requests are downloads', () => {
+  let turns = []
+  const run = { run_id: 'run-web', conversation_id: 'conv-1' }
+  for (const event of [
+    durable('run_started', { ...run }),
+    durable('tool_started', { ...run, tool: 'WebSearch', tool_use_id: 't1', input: { query: 'Ariel Pakes homepage', mode: 'standard' } }),
+    durable('permission_requested', { ...run, request_id: 'ask-1', action: 'search', query: 'Ariel Pakes homepage' }),
+    durable('permission_resolved', { ...run, request_id: 'ask-1', answer: 'allow' }),
+    durable('tool_finished', { ...run, tool: 'WebSearch', tool_use_id: 't1', is_error: false, result: { text: 'Web search results…' } }),
+    durable('tool_started', { ...run, tool: 'read_web_page', tool_use_id: 't2', input: { url: 'https://www.scholar.harvard.edu/pakes/' } }),
+    durable('tool_finished', {
+      ...run, tool: 'read_web_page', tool_use_id: 't2', is_error: false,
+      result: { ok: true, url: 'https://www.scholar.harvard.edu/pakes/', title: 'Ariel Pakes' },
+    }),
+    durable('tool_started', { ...run, tool: 'read_web_page', tool_use_id: 't3', input: { url: 'https://example.org/x' } }),
+    durable('tool_finished', {
+      ...run, tool: 'read_web_page', tool_use_id: 't3', is_error: true,
+      result: { ok: false, message: 'example.org answered 404 Not Found.' },
+    }),
+  ]) {
+    turns = applyEvent(turns, event)
+  }
+  const [search, asked, read, missed] = turns[0].entries
+  assert.deepEqual(
+    [asked.kind, asked.action, asked.query, asked.url, asked.answer],
+    ['permission', 'search', 'Ariel Pakes homepage', '', 'allow'],
+  )
+  const searched = describeTool(search, NAMES)
+  assert.deepEqual([searched.verb, searched.target], ['searched the web for', '“Ariel Pakes homepage”'])
+  const opened = describeTool(read, NAMES)
+  assert.deepEqual([opened.verb, opened.target], ['read', 'Ariel Pakes — scholar.harvard.edu/pakes'])
+  const refused = describeTool(missed, NAMES)
+  assert.deepEqual([refused.verb, refused.tone, refused.detail], ['web page — refused', 'bad', 'example.org answered 404 Not Found.'])
+
+  // A page asked about says its address; a request kept from before there was
+  // anything else to ask leave for was one to download.
+  const page = applyEvent([], durable('permission_requested', { ...run, request_id: 'a', action: 'read', url: 'https://a.org/x', host: 'a.org' }))
+  assert.deepEqual([page[0].entries[0].action, page[0].entries[0].host], ['read', 'a.org'])
+  const old = applyEvent([], durable('permission_requested', { ...run, request_id: 'b', url: 'https://a.org/x.pdf', host: 'a.org' }))
+  assert.equal(old[0].entries[0].action, 'download')
+})

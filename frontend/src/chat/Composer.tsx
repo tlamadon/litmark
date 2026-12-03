@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import type { AgentStatus, DocumentRecord, DownloadMode, MessageContext } from '../api'
+import type { AgentLeave, AgentStatus, DocumentRecord, MessageContext } from '../api'
 import { openFirst } from '../papers'
 import { MicButton, stopDictation } from '../speech'
 import { AgentMenu, type AgentChoice } from './AgentMenu'
@@ -33,8 +33,9 @@ export interface ComposerProps {
   onContextChange: (context: MessageContext) => void
   onSend: () => void
   onStop: () => void
-  downloads: DownloadMode
-  onDownloads: (mode: DownloadMode) => void
+  /** Whether the agent may look at the web, or download from it, and the way to say so. */
+  leave: AgentLeave
+  onLeave: (change: Partial<AgentLeave>) => void
   /** The model and effort this session is answered with, and the way to change them. */
   choice: AgentChoice
   onChoice: (choice: AgentChoice) => void
@@ -254,24 +255,14 @@ export function Composer(props: ComposerProps) {
             ? 'Working — a new message waits its turn'
             : 'Enter to send · Shift-Enter for a new line'}
         </span>
-        <AgentMenu agent={props.agent} choice={props.choice} onChoice={props.onChoice} />
-        <label
-          class="downloads-setting"
-          title="Whether the agent may download a paper from the web when you ask it to add one"
-        >
-          Downloads
-          <select
-            value={props.downloads}
-            data-setting="downloads"
-            onChange={(event) =>
-              props.onDownloads((event.target as HTMLSelectElement).value as DownloadMode)
-            }
-          >
-            <option value="ask">ask</option>
-            <option value="always">always</option>
-            <option value="never">never</option>
-          </select>
-        </label>
+        {/* Who answers, and what it may do, under one button. */}
+        <AgentMenu
+          agent={props.agent}
+          choice={props.choice}
+          onChoice={props.onChoice}
+          leave={props.leave}
+          onLeave={props.onLeave}
+        />
         {props.busy && (
           <button type="button" class="stop" onClick={props.onStop}>
             Stop

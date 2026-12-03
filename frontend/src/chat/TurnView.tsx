@@ -351,6 +351,87 @@ const SETTLED: Record<string, string> = {
   stopped: 'Stopped before it was answered.',
 }
 
+/** The same, of looking at the web: a yes there is a yes for the whole reply. */
+const SETTLED_WEB: Record<string, string> = {
+  allow: 'Allowed, for this reply.',
+  always: 'Allowed, and the agent may now always look at the web.',
+  deny: 'Not allowed, for this reply.',
+  expired: 'Not answered in time, so the web was not looked at.',
+  stopped: 'Stopped before it was answered.',
+}
+
+/**
+ * The agent asking leave to look at the web — to search it, or to read a
+ * page — with what it would send in full: the words, or the address. Asked
+ * once for a reply: the answer holds for whatever else the reply looks for.
+ */
+function WebPermission({
+  entry,
+  live,
+  onAnswer,
+}: {
+  entry: PermissionEntry
+  live: boolean
+  onAnswer: (requestId: string, answer: PermissionAnswer) => void
+}) {
+  const waiting = entry.answer === null && live
+  const search = entry.action === 'search'
+  return (
+    <div
+      class={waiting ? 'permission waiting' : 'permission'}
+      role={waiting ? 'alertdialog' : undefined}
+      aria-label="The agent asks to look at the web"
+      data-request={entry.requestId}
+      data-asks={entry.action}
+    >
+      <p>
+        {search
+          ? waiting
+            ? 'Search the web for this?'
+            : 'Asked to search the web'
+          : waiting
+            ? 'Read this page?'
+            : 'Asked to read a page'}{' '}
+        {!search && <span class="permission-host">{entry.host}</span>}
+      </p>
+      <code class="permission-url">{search ? entry.query : entry.url}</code>
+      {waiting ? (
+        <>
+          <div class="permission-actions">
+            <button
+              type="button"
+              class="primary"
+              data-answer="allow"
+              title="This search, and whatever else this reply looks for on the web"
+              onClick={() => onAnswer(entry.requestId, 'allow')}
+            >
+              Allow for this reply
+            </button>
+            <button
+              type="button"
+              data-answer="always"
+              title="Stop asking: the agent may search the web and read pages whenever you ask it to find something"
+              onClick={() => onAnswer(entry.requestId, 'always')}
+            >
+              Always allow
+            </button>
+            <button type="button" data-answer="deny" onClick={() => onAnswer(entry.requestId, 'deny')}>
+              Don’t allow
+            </button>
+          </div>
+          <p class="permission-outcome">
+            Each search and each page read is listed in the reply as it is made.
+          </p>
+        </>
+      ) : (
+        <p class="permission-outcome">
+          {entry.answer ? SETTLED_WEB[entry.answer] : 'The run ended before it was answered.'}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** The agent asking leave to fetch a paper, with the address in full. */
 function Permission({
   entry,
@@ -362,6 +443,9 @@ function Permission({
   onAnswer: (requestId: string, answer: PermissionAnswer) => void
 }) {
   const waiting = entry.answer === null && live
+  if (entry.action !== 'download') {
+    return <WebPermission entry={entry} live={live} onAnswer={onAnswer} />
+  }
   return (
     <div
       class={waiting ? 'permission waiting' : 'permission'}

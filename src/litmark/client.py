@@ -277,7 +277,9 @@ def add_commands(sub: Any) -> None:
     delete = command("delete", "Delete a note (it can be brought back from Recent edits).")
     delete.add_argument("note", metavar="NOTE")
 
-    details = command("details", "Say what a paper is: its title, authors and year.")
+    details = command(
+        "details", "Say what a paper is: its title, authors and year, and where it is public."
+    )
     details.add_argument("document", metavar="DOC")
     details.add_argument("--title")
     details.add_argument(
@@ -285,6 +287,24 @@ def add_commands(sub: Any) -> None:
         help="A full name. Repeatable, in the paper's order.",
     )
     details.add_argument("--year", type=int)
+    details.add_argument(
+        "--link", metavar="ADDRESS",
+        help="Where the paper is on the web for anyone to read, or its DOI. Empty takes it away.",
+    )
+
+    authors = command("authors", "List the authors, with their pages and their papers.")
+    authors.add_argument("query", nargs="*", help="Words of a name or an affiliation.")
+
+    author = command("author", "Keep something of an author: their page, where they work.")
+    author.add_argument("author", metavar="AUTHOR", help="A name, or an ID as `authors` lists them.")
+    author.add_argument("--homepage", metavar="ADDRESS", help="The address of their own page.")
+    author.add_argument("--affiliation", help="Where they work.")
+    author.add_argument("--note", help="A short note on them.")
+    author.add_argument("--name", help="The name they go by, where the papers write it badly.")
+    author.add_argument(
+        "--also", action="append", metavar="NAME",
+        help="Another way their name is written. Repeatable; replaces the list kept.",
+    )
 
     add = command("add", "Send PDFs to the library.")
     add.add_argument("files", nargs="+", type=Path, metavar="PDF")
@@ -528,14 +548,47 @@ def cmd_details(server: Server, args: argparse.Namespace) -> int:
         arguments["authors"] = args.author
     if args.year:
         arguments["year"] = args.year
+    if args.link is not None:
+        arguments["url"] = args.link
     if len(arguments) == 1:
-        raise ClientError("Nothing to set: give --title, --author or --year.")
+        raise ClientError("Nothing to set: give --title, --author, --year or --link.")
 
     def show(payload: dict[str, Any]) -> None:
         name = payload.get("cite_as")
         print(f"{payload['document_id']}  {name + ' — ' if name else ''}{payload['title']}")
+        if payload.get("url"):
+            print(f"    {payload['url']}")
 
     return _finish(args, server.call("set_document_details", arguments), show)
+
+
+def cmd_authors(server: Server, args: argparse.Namespace) -> int:
+    arguments = {"query": " ".join(args.query)} if args.query else {}
+    return _finish(args, server.call("list_authors", arguments), _show_authors)
+
+
+def cmd_author(server: Server, args: argparse.Namespace) -> int:
+    arguments: dict[str, Any] = {"author": args.author}
+    for key, value in (
+        ("name", args.name),
+        ("homepage", args.homepage),
+        ("affiliation", args.affiliation),
+        ("note", args.note),
+        ("other_spellings", args.also),
+    ):
+        if value is not None:
+            arguments[key] = value
+    if len(arguments) == 1:
+        # Nothing to set: show what is kept of them.
+        found = server.call("list_authors", {"query": args.author})
+        return _finish(args, found, _show_authors)
+
+    def show(payload: dict[str, Any]) -> None:
+        _show_author(payload)
+        if payload.get("warning"):
+            print(f"    {payload['warning']}")
+
+    return _finish(args, server.call("set_author_details", arguments), show)
 
 
 def cmd_add(server: Server, args: argparse.Namespace) -> int:
@@ -655,6 +708,8 @@ COMMANDS = {
     "edit": cmd_edit,
     "delete": cmd_delete,
     "details": cmd_details,
+    "authors": cmd_authors,
+    "author": cmd_author,
     "add": cmd_add,
     "tag": cmd_tag,
     "cite": cmd_cite,
@@ -806,6 +861,25 @@ def _show_papers(payload: dict[str, Any]) -> None:
     if payload["tags_in_use"]:
         in_use = ", ".join(f"{entry['tag']} ({entry['count']})" for entry in payload["tags_in_use"])
         print(f"\nTags in use: {in_use}")
+
+
+def _show_author(author: dict[str, Any]) -> None:
+    print(f"{author['author_id']}  {author['name']}")
+    for fact in (author.get("affiliation"), author.get("homepage"), author.get("note")):
+        if fact:
+            print(_wrapped(str(fact), indent=4))
+    if author.get("other_spellings"):
+        print(f"    also written: {', '.join(author['other_spellings'])}")
+
+
+def _show_authors(payload: dict[str, Any]) -> None:
+    if not payload["authors"]:
+        print("No authors.")
+    for author in payload["authors"]:
+        _show_author(author)
+        papers = [paper.get("cite_as") or paper["title"] for paper in author["papers"]]
+        if papers:
+            print(_wrapped("papers: " + "; ".join(papers), indent=4))
 
 
 def _show_pages(payload: dict[str, Any]) -> None:

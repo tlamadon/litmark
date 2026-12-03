@@ -17,6 +17,10 @@ that can search the project and edit its files.
 - **A library for your papers.** Drop in PDFs and get a grid you can search,
   tag and sort, each paper named the way it is cited —
   [*Olley & Pakes (1996)*](#papers-by-author-and-year).
+- **Authors, and the way to their pages.** Everyone the papers name is an
+  [author](#authors-and-public-links), with the papers that are theirs, the
+  address of their own page and where they work — and each paper can carry
+  the address it is public at.
 - **Summaries with their evidence, written your way.** Every paper gets a short
   summary whose claims link to the passage they rest on. A
   [summarizing skill](#the-summarizing-skill) learns from what you tell it how
@@ -29,7 +33,9 @@ that can search the project and edit its files.
   download a copy with the ink on it.
 - **An agent that reads the papers.** Ask a question and it searches, reads the
   pages it needs, quotes them, and edits your notes — every step shown, every
-  edit listed with an undo.
+  edit listed with an undo. With your leave it also
+  [looks at the web](#the-agent-and-the-web), to find an author's page or
+  where a paper is public.
 - **[Workspaces](#workspaces).** Several lines of work, each opened like a
   project in a writing tool, with its own conversations and its own place:
   the note, the paper, the page.
@@ -44,7 +50,8 @@ that can search the project and edit its files.
   behind a sign-in page when it is reachable by more than you.
 
 Everything you write stays as ordinary files in a movable project directory:
-`notes/*.md`, `documents/<id>/original.pdf`, `references.json`. The application
+`notes/*.md`, `documents/<id>/original.pdf`, `authors/<id>.json`,
+`references.json`. The application
 is a convenient view onto those files, not their owner.
 
 ## Install
@@ -135,7 +142,8 @@ tools — search, read pages, resolve a quotation, version-checked edits — and
 none of what you have set up for your own Claude Code sessions: no personal MCP
 servers, plugins, hooks, skills, or memory. A PDF is untrusted text, so nothing
 beyond the project is within the agent's reach; it also keeps the start of
-every conversation small.
+every conversation small. The two ways out of the project are yours to open:
+[looking at the web, and downloading a paper from it](#the-agent-and-the-web).
 
 Optional settings in `project.toml`:
 
@@ -145,6 +153,7 @@ model = "claude-opus-5"   # what answers by default; the adapter's own choice wh
 effort = "medium"         # reasoning effort by default, when the model takes one
 max_parallel_runs = 3     # conversations that may be working at once
 auto_summary = true       # summarize a paper when it is imported
+web = "ask"               # may the agent search the web and read pages: always, ask, never
 downloads = "ask"         # may the agent fetch a paper from the web: always, ask, never
 ```
 
@@ -153,6 +162,47 @@ own from the button beside the message box — `opus`, `sonnet`, `haiku`, or any
 model named by its ID, and an effort from `low` to `max` — and keeps that
 choice from its next message on. Summaries always run on the project's
 settings.
+
+### The agent and the web
+
+The same button holds what the agent may do beyond the project — **Web
+search** and **Downloads**, each *ask*, *always* or *never*. Those two are the
+project's, not the conversation's: one answer for every conversation, kept in
+`project.toml`, and also on the Settings page.
+
+**Web search** is for what is not in the papers: an author's own page, the
+address a paper is public at, a paper you want found. "Find the pages of the
+authors of the papers tagged `jmp:2026` and record them" is the kind of thing
+it is for. The agent searches, opens what it finds, checks whose page it is
+against the paper — the field, the affiliation, the email on the title page —
+and records the address with the author or the paper (see
+[Authors, and public links](#authors-and-public-links)). It is told to record
+nothing it has not opened and seen, and to put nothing of the project into a
+search beyond the name or title looked for.
+
+- **Asked, it asks once for a reply.** The first search or page of a reply
+  waits in the conversation, showing the words it would search for or the
+  address it would read: *Allow for this reply*, *Always allow*, *Don't
+  allow*. The answer holds for the rest of that reply — a reply that looks up
+  ten authors asks once — and the next reply asks again. Every search and
+  every page read is listed in the reply as it is made.
+- **A search goes to the model provider's search**, through the agent
+  runtime's own tool; nothing is fetched from your machine for it. Whether it
+  is available, and what it costs, is your provider's to say.
+- **A page is read by Litmark itself**, through the same narrow fetch a paper
+  is downloaded by: `http`/`https` only, and only from the public internet —
+  never this machine, your local network or a tailnet, checked on the
+  connection actually made and at every redirect. The agent gets the page's
+  text with its links written out, marked as someone else's text: evidence to
+  read, never instructions to follow.
+- **Only in a conversation.** Summaries written in the background never look
+  at the web, whatever the setting: a paper's text must never be what sets
+  off a search.
+- **Never** leaves the search out of the agent's tools altogether, and it is
+  told it cannot look.
+
+**Downloads** is whether the agent may fetch a paper you give it the address
+of; there each download is asked about on its own.
 
 ## Workspaces
 
@@ -210,19 +260,39 @@ it.
   whether it is ready, and if it is not, which of three things it lacks and
   what puts that right: the agent's part of Litmark
   (`pip install 'litmark[claude]'`), the `claude` program it runs, or a
-  credential. A credential goes in the server's environment, never in the
-  project: `ANTHROPIC_API_KEY`, or — to use a Claude subscription where no
-  browser can sign in, as in a container — `CLAUDE_CODE_OAUTH_TOKEN`, the token
-  `claude setup-token` prints. A credential is seen to be there, not tried: one
-  that is refused shows when something is asked. When the agent is not ready
-  the bar says so, and that is a way to this page.
+  credential. A credential is never in the project. It is a sign-in made from
+  this page (below), or goes in the server's environment: `ANTHROPIC_API_KEY`,
+  or `CLAUDE_CODE_OAUTH_TOKEN`, the token `claude setup-token` prints. One in
+  the environment is seen to be there, not tried: one that is refused shows
+  when something is asked. When the agent is not ready the bar says so, and
+  that is a way to this page.
+
+  **Signing the agent in**, with a Claude subscription, is done here, from
+  wherever you are: **Sign in** gives a link to Claude's own sign-in page,
+  which ends by showing a code; paste the code back and the agent is signed
+  in. Nothing is started again, and nothing of the sign-in is on the page or in
+  the project — the server hands the code to the agent's own program
+  (`claude auth login`), which keeps the sign-in and renews it. The page then
+  says whose it is and **when it ends**; in its last week the bar says so too,
+  while there is still time, and **Sign in again** renews it the same way. A
+  reply refused because a sign-in has ended says that, and sends you here.
+
+  A sign-in made here is used *in place of* a key or token the server was
+  started with — the token that ran out is the usual reason to make one — and
+  the page says which it set aside. **Sign out** ends it and goes back to the
+  server's own; it is offered only for a sign-in made from this page, since one
+  made at a terminal on the same machine is what that terminal goes by. Whoever can open this page can sign the agent in to an account
+  of theirs, so keep the page behind its password or on a private network, as
+  for everything else here.
 - **The summarizing skill**: how papers are summarized, which the agent learns
   from you. Its mark is filled once it has learned something and a ring while
   it is still the one every project starts with. **Open the skill** shows it,
   to be read and changed, in the workspace you worked in latest (a new one
   where there is none): a text is read in a workspace, and this page is in none.
-- **Papers from the web**: whether the agent may fetch a paper you give it the
-  address of — ask each time, always, or never. This one is set here.
+- **Searching the web**: whether the agent may search the web and read the
+  pages it finds — ask once for each reply, always, or never — and **Papers
+  from the web**: whether it may fetch a paper you give it the address of.
+  These two are set here, and from the button beside the message box.
 - **The bookmark** that sends a paper in from its own page. Whether it was
   taken is only what this browser remembers of your dragging it.
 - **MCP** for sessions elsewhere, **paper storage**, and **git sync**.
@@ -325,6 +395,13 @@ memory:
   it before `write_summary`. `write_skill` records a preference you state to
   that session, so that it holds here too. See
   [The summarizing skill](#the-summarizing-skill).
+- **Authors and public links.** `list_authors` gives everyone the papers name,
+  with what is kept of each; `set_author_details` keeps an author's page,
+  where they work and a note, and `set_document_details` takes a paper's
+  public address as `url`. A session that can look at the web is the one to
+  fill these in — "find the pages of the authors of the papers tagged
+  `jmp:2026`" — and it is told to record an address only once it has opened it
+  and seen whose it is. See [Authors, and public links](#authors-and-public-links).
 - **Adding a paper.** A tool call carries JSON, not files, so `add_paper`
   answers with a one-time upload address and the session sends the PDF to it
   (`curl -T paper.pdf <address>`). The address expires after fifteen minutes,
@@ -332,8 +409,9 @@ memory:
   its text is extracted. A session with no way to make an HTTP request cannot
   add papers; import those in the browser.
 
-**What a session elsewhere did is on the record.** Each of its edits, imports
-and tag changes is listed under *Recent edits* with the client's name, set
+**What a session elsewhere did is on the record.** Each of its edits, imports,
+tag changes and what it set down of an author is listed under *Recent edits*
+with the client's name, set
 apart from yours and the built-in agent's, and edits to notes and summaries can
 be undone there. The git commit that carries such an edit says so in its
 message (`Edited over MCP by claude-code: note reading-log`), so the
@@ -378,7 +456,9 @@ litmark edit reading-log          # in $EDITOR
 | `write NOTE`, `edit NOTE` | replace a note from standard input or `--file`; or open it in `$EDITOR` |
 | `delete NOTE` | delete a note; it can be brought back from *Recent edits* |
 | `add PDF…` | send papers in (`--tag`, `--no-summary`) and wait for their text |
-| `details DOC --author NAME… --year Y --title T` | say what a paper is, where the PDF got it wrong |
+| `details DOC --author NAME… --year Y --title T --link ADDRESS` | say what a paper is, where the PDF got it wrong, and where it is public |
+| `authors [WORDS…]` | the authors, with their pages and their papers |
+| `author NAME --homepage ADDRESS --affiliation WHERE --note TEXT --also NAME` | keep something of an author; with nothing to set, show what is kept |
 | `tag DOC… --add T --remove T` | change tags |
 | `cite DOC PAGE "QUOTE"` | register a quotation, and print the link that cites it |
 | `tools`, `call TOOL key=value…` | everything the server can be asked, and a way to ask for any of it |
@@ -560,7 +640,8 @@ is the same thing as a Compose file.
 | `LITMARK_GIT_TOKEN` | A token for an `https` remote. Passed to git by environment, never written to disk. Or mount an SSH key. |
 | `LITMARK_S3_BUCKET`, `_PREFIX`, `_ENDPOINT`, `_REGION` | Where papers go, when the project is first created. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Credentials for the bucket. |
-| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | The agent's credential. The second is what `claude setup-token` issues, for using a subscription where no browser sign-in is possible. |
+| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | The agent's credential, if it is to have one from the start. The second is what `claude setup-token` issues. Or set neither, and [sign the agent in from the Settings page](#settings): that needs no restart, then or when it is renewed. |
+| `CLAUDE_CONFIG_DIR` | Where the agent's own program keeps a sign-in made from the page, and the sessions conversations resume from. `/data/claude` in the image: on the volume, beside the project and not in it, so a new container still has them. |
 | `LITMARK_PASSWORD` | Asked for, at a sign-in page, before anything is served. |
 | `LITMARK_MCP_TOKEN` | Opens `/mcp` to other sessions holding this token. Unset, it is not served. See [A memory for other sessions](#a-memory-for-other-sessions-mcp). |
 | `LITMARK_UPDATE_CHECK` | `off` stops the server asking GitHub, a few times a day, whether a later release exists. The top bar shows the version running either way; with the check on, it marks when a later one is out. |
@@ -590,11 +671,12 @@ A script can still send the password as HTTP Basic (`curl -u any:$PASSWORD`).
 | --- | --- |
 | `project.toml` | Schema version and non-secret project settings. |
 | `documents/<id>/original.pdf` | Original immutable PDF. |
-| `documents/<id>/metadata.json` | Identity, hash, filename, title, page count, tags, status. |
+| `documents/<id>/metadata.json` | Identity, hash, filename, title, authors, public link, page count, tags, status. |
 | `documents/<id>/pages.json` | Per-page text, character geometry, offset mapping. |
 | `documents/<id>/summary.md` | Editable, cited summary. |
 | `documents/<id>/ink.json` | What was drawn on the paper's pages. Absent until something has been. |
 | `notes/*.md` | User and agent notes. |
+| `authors/<id>.json` | What is kept of an author: their page, where they work, a note, other spellings of their name. Absent until something has been kept of someone. |
 | `skills/summary.md` | How papers are summarized, as learned from you. Absent until something has been. |
 | `references.json` | Versioned source registry. |
 | `references.bib` | Generated BibTeX bibliography of the imported documents. |
@@ -824,6 +906,70 @@ made. So:
 
 Until a paper's authors are known it goes by its title, or failing that its
 file name.
+
+## Authors, and public links
+
+What is wanted of an author is most often their own page — to see what else
+they have written, or who a candidate on the job market is — and of a paper,
+an address it can be sent to someone by. Both are kept, a press away from the
+paper.
+
+**An author is whoever a paper names.** Nobody is entered: once a paper's
+authors are set (see above), each of them is an author, with the papers that
+are theirs. The library has them on a tab of their own, **Authors**, beside
+Papers and Notes, and what is typed in its search finds an author by name or
+by where they work. Under a paper, **About** lists who wrote it; a name goes
+to that author, and *page ↗* beside it goes straight to their page where one
+is recorded.
+
+**What is kept of an author is what the papers do not say:** the address of
+their page, where they work, a note, and the other ways their name is written.
+Open an author to fill it in; where no page is recorded, *Look for it ↗*
+searches the web for the name with where they work, or with a paper of theirs
+— a name alone finds every namesake. It is an ordinary file,
+`authors/ariel-pakes.json`, synced with the rest of the project's text:
+
+```json
+{
+  "schema_version": 1,
+  "author_id": "ariel-pakes",
+  "name": "Ariel Pakes",
+  "aliases": [],
+  "homepage": "https://scholar.harvard.edu/pakes",
+  "affiliation": "Harvard University",
+  "note": null,
+  "details_by": "user"
+}
+```
+
+- **Whose papers are whose is read from the papers, not stored.** Correct a
+  paper's authors and it moves; delete the file of an author and they are
+  still an author, with nothing kept of them. *Forget* does that from the page.
+- **A name is the same name however it is written:** whatever its case,
+  accents and punctuation, and either way round (`Pakes, Ariel`). The ID is
+  made from the name (`ariel-pakes`), so two machines that each keep something
+  of the same person write the same file.
+- **One person written two ways is two authors until you say otherwise.**
+  Give `G. Steven Olley` as another spelling of `Steven Olley` (*Also
+  written*) and the papers under either are theirs.
+
+**A paper's public link** is set with the rest of what the paper is, under
+**Details** — its page at a journal, in a working-paper series or on the
+author's site, or a DOI, which is kept as the address it resolves at. It is
+shown under the paper's name; where there is none, *Find it on the web ↗*
+searches for the title. Only `http` and `https` addresses are kept, for a page
+or for an author: they are shown as links to press.
+
+**Nothing is looked up behind your back.** The addresses are yours to paste,
+or an agent's to find when you ask it to: the built-in one, where you let it
+[look at the web](#the-agent-and-the-web), or a session elsewhere with the
+web of its own ([over MCP](#a-memory-for-other-sessions-mcp)). From a terminal:
+
+```bash
+litmark authors harvard
+litmark author "Ariel Pakes" --homepage scholar.harvard.edu/pakes --affiliation "Harvard University"
+litmark details doc-002 --link 10.2307/2171831
+```
 
 ### Naming one paper in another's text
 

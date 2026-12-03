@@ -45,8 +45,16 @@ export interface NoticeEntry {
 export interface PermissionEntry {
   kind: 'permission'
   requestId: string
+  /**
+   * What leave is asked for: to download a paper, to search the web, or to
+   * read a page of it. The last two are asked once for a whole reply.
+   */
+  action: 'download' | 'search' | 'read'
+  /** The address to download or to read; empty for a search. */
   url: string
   host: string
+  /** The words to search for; empty for anything else. */
+  query: string
   /** How it was settled; null while it waits for the reader. */
   answer: 'allow' | 'always' | 'deny' | 'expired' | 'stopped' | null
 }
@@ -233,8 +241,11 @@ export function foldEvent(turn: Turn, event: RunEvent): Turn {
       const entry: PermissionEntry = {
         kind: 'permission',
         requestId: String(event.request_id ?? ''),
+        // Asked before there was anything else to ask about: a download.
+        action: event.action === 'search' || event.action === 'read' ? event.action : 'download',
         url: String(event.url ?? ''),
         host: String(event.host ?? ''),
+        query: String(event.query ?? ''),
         answer: null,
       }
       return { ...settled, entries: [...settled.entries, entry] }

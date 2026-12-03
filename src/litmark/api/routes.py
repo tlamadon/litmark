@@ -184,6 +184,18 @@ class DetailsSet(BaseModel):
     title: str | None = None
     authors: str | None = None
     year: int | None = None
+    # Where the paper is on the web; given empty, it is taken away.
+    url: str | None = None
+
+
+class AuthorSet(BaseModel):
+    """Whatever is given replaces what is kept; given empty, it is taken away."""
+
+    name: str | None = None
+    homepage: str | None = None
+    affiliation: str | None = None
+    note: str | None = None
+    aliases: list[str] | None = None
 
 
 class UndoRequest(BaseModel):
@@ -216,11 +228,20 @@ class TagsChange(BaseModel):
 
 
 class SettingsChange(BaseModel):
-    downloads: str
+    """What the agent may do beyond the project; what is left out stays."""
+
+    downloads: str | None = None
+    web: str | None = None
 
 
 class PermissionAnswer(BaseModel):
     answer: str
+
+
+class SignInCode(BaseModel):
+    """The code the provider's sign-in page gave, as it was pasted."""
+
+    code: str = Field(min_length=1, max_length=4000)
 
 
 class SyncRequest(BaseModel):
@@ -354,12 +375,7 @@ def build_router() -> APIRouter:
                 # The PDF is readable immediately; extraction runs in the background.
                 services.enqueue_extraction(document.document_id)
             imported.append(
-                {
-                    "document": document.api_json(
-                        summary_text=services.documents.summary_text(document.document_id)
-                    ),
-                    "duplicate": duplicate,
-                }
+                {"document": services.document_json(document), "duplicate": duplicate}
             )
         return {"imported": imported, "errors": errors}
 
@@ -375,20 +391,18 @@ def build_router() -> APIRouter:
     @router.get("/documents")
     async def list_documents(request: Request) -> dict[str, Any]:
         services = services_of(request)
+        papers = services.documents.list()
+        directory = services.authors.directory(papers)
         return {
             "documents": [
-                document.api_json(
-                    summary_text=services.documents.summary_text(document.document_id)
-                )
-                for document in services.documents.list()
+                services.document_json(document, directory=directory) for document in papers
             ]
         }
 
     @router.get("/documents/{document_id}")
     async def get_document(request: Request, document_id: str) -> dict[str, Any]:
         services = services_of(request)
-        document = services.documents.get(document_id)
-        return document.api_json(summary_text=services.documents.summary_text(document_id))
+        return services.document_json(services.documents.get(document_id))
 
     @router.get("/tags")
     async def list_tags(request: Request) -> dict[str, Any]:
@@ -409,7 +423,7 @@ def build_router() -> APIRouter:
         services = services_of(request)
         document = services.documents.set_tags(document_id, body.tags)
         services.announce_documents([document_id])
-        return document.api_json(summary_text=services.documents.summary_text(document_id))
+        return services.document_json(document)
 
     # ---------------------------------------------------------------- skill
 
@@ -431,13 +445,54 @@ def build_router() -> APIRouter:
     async def set_details(
         request: Request, document_id: str, body: DetailsSet
     ) -> dict[str, Any]:
-        """What the paper is — title, authors, year — as the user says it."""
+        """What the paper is — title, authors, year — and where it is, as the user says it."""
         services = services_of(request)
         document, _ = services.documents.set_details(
-            document_id, title=body.title, authors=body.authors, year=body.year, by=USER
+            document_id,
+            title=body.title,
+            authors=body.authors,
+            year=body.year,
+            url=body.url,
+            by=USER,
         )
         services.announce_documents([document_id])
-        return document.api_json(summary_text=services.documents.summary_text(document_id))
+        return services.document_json(document)
+
+    # -------------------------------------------------------------- authors
+
+    @router.get("/authors")
+    async def list_authors(request: Request) -> dict[str, Any]:
+        """Everyone a paper names, and everyone an entry is kept of."""
+        return {"authors": services_of(request).authors.list()}
+
+    @router.get("/authors/{author_id}")
+    async def get_author(request: Request, author_id: str) -> dict[str, Any]:
+        return services_of(request).authors.get(author_id)
+
+    @router.put("/authors/{author_id}")
+    async def set_author(request: Request, author_id: str, body: AuthorSet) -> dict[str, Any]:
+        """What is kept of an author — their page, where they work — as the user says it."""
+        services = services_of(request)
+        author_id, changed = services.authors.set_details(
+            author_id,
+            name=body.name,
+            homepage=body.homepage,
+            affiliation=body.affiliation,
+            note=body.note,
+            aliases=body.aliases,
+            by=USER,
+        )
+        if changed:
+            services.announce_authors([author_id])
+        return services.authors.get(author_id)
+
+    @router.delete("/authors/{author_id}")
+    async def forget_author(request: Request, author_id: str) -> dict[str, Any]:
+        """Take away what is kept of an author. The papers that name them still do."""
+        services = services_of(request)
+        services.authors.forget(author_id)
+        services.announce_authors([author_id])
+        return {"author_id": author_id, "forgotten": True}
 
     @router.get("/documents/{document_id}/pdf")
     async def get_pdf(request: Request, document_id: str, download: bool = False) -> Response:
@@ -953,11 +1008,45 @@ def build_router() -> APIRouter:
 
     @router.get("/settings")
     async def get_settings(request: Request) -> dict[str, Any]:
-        return {"downloads": services_of(request).download_mode()}
+        return services_of(request).settings_json()
 
     @router.put("/settings")
     async def put_settings(request: Request, body: SettingsChange) -> dict[str, Any]:
-        return {"downloads": services_of(request).set_download_mode(body.downloads)}
+        services = services_of(request)
+        if body.downloads is None and body.web is None:
+            raise InvalidInput("Say what to set: downloads, or web.")
+        if body.downloads is not None:
+            services.set_download_mode(body.downloads)
+        if body.web is not None:
+            services.set_web_mode(body.web)
+        return services.settings_json()
+
+    # ------------------------------------------------- the agent's sign-in
+
+    @router.get("/agent/account")
+    async def agent_account(request: Request) -> dict[str, Any]:
+        """Whether the agent is signed in to its provider, as whom, and until when."""
+        return await run_in_threadpool(services_of(request).account_status)
+
+    @router.post("/agent/sign-in")
+    async def begin_sign_in(request: Request) -> dict[str, Any]:
+        """Begin a sign-in: the address of the page to sign in at."""
+        return await run_in_threadpool(services_of(request).begin_sign_in)
+
+    @router.post("/agent/sign-in/code")
+    async def finish_sign_in(request: Request, body: SignInCode) -> dict[str, Any]:
+        """Hand over the code the page gave; answers with where the sign-in then stands."""
+        return await run_in_threadpool(services_of(request).finish_sign_in, body.code)
+
+    @router.delete("/agent/sign-in", status_code=204)
+    async def cancel_sign_in(request: Request) -> Response:
+        services_of(request).cancel_sign_in()
+        return Response(status_code=204)
+
+    @router.post("/agent/sign-out")
+    async def sign_out(request: Request) -> dict[str, Any]:
+        """End the sign-in made here."""
+        return await run_in_threadpool(services_of(request).sign_out)
 
     @router.post("/permissions/{request_id}")
     async def answer_permission(

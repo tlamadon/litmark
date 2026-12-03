@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { setupItems } from './bundle/setupItems.mjs'
+import { inDays, setupItems, signInEnds } from './bundle/setupItems.mjs'
 
 const ORIGIN = 'https://litmark.example:10000'
 const off = {
@@ -166,4 +166,60 @@ test('git: published, kept here only, or in trouble', () => {
   assert.equal(conflict.state, 'problem')
   assert.equal(conflict.says, 'The same lines were changed here and elsewhere.')
   assert.equal(conflict.code, undefined)
+})
+
+test('the agent\'s sign-in: whose it is, when it ends, and what it is used in place of', () => {
+  const NOW = Date.parse('2026-12-03T12:00:00Z')
+  const account = (over = {}) => ({
+    known: true, signed_in: true, by: 'sign-in', email: 'reader@example.org',
+    expires_at: '2026-12-31T02:30:10.125Z', environment: [], set_aside: [], ...over,
+  })
+  const agent = (over, more = {}) =>
+    byKey(setupItems(facts({ now: NOW, agent: { backend: 'claude', ready: true, message: 'ok', account: over, ...more } }))).agent
+
+  // A sign-in the runtime keeps is said as that: whose, and until when.
+  const signedIn = agent(account())
+  assert.equal(signedIn.state, 'on')
+  assert.equal(signedIn.says, 'Ready: signed in as reader@example.org')
+  assert.match(signedIn.how, /ends on .*2026/)
+  assert.match(signedIn.how, /nothing has to be started again/)
+  assert.ok(!/not tried/.test(signedIn.how), 'a sign-in the runtime vouches for is not called untried')
+
+  // Near its end it is said before anything fails, and marked.
+  const soon = agent(account({ expires_at: '2026-12-06T18:00:00Z' }))
+  assert.equal(soon.state, 'partial')
+  assert.equal(soon.marked, 'Its sign-in ends soon')
+  assert.equal(soon.says, 'Ready, signed in as reader@example.org — the sign-in ends in 3 days')
+  const over = agent(account({ expires_at: '2026-12-01T00:00:00Z' }))
+  assert.equal(over.state, 'problem')
+  assert.match(over.says, /the sign-in ended on/)
+  assert.match(over.how, /Sign in again below/)
+
+  // Made here over a token the server was started with: said, by the token's name only.
+  const instead = agent(account({ environment: ['CLAUDE_CODE_OAUTH_TOKEN'], set_aside: ['CLAUDE_CODE_OAUTH_TOKEN'] }))
+  assert.match(instead.how, /used in place of `CLAUDE_CODE_OAUTH_TOKEN`, which the server was started with/)
+
+  // A credential in the environment is seen and not tried, and can be signed in over.
+  const fromEnvironment = agent(account({ by: 'environment', email: null, expires_at: null, environment: ['ANTHROPIC_API_KEY'] }))
+  assert.equal(fromEnvironment.state, 'on')
+  assert.match(fromEnvironment.how, /`ANTHROPIC_API_KEY`.*not tried.*A sign-in made below is used instead/s)
+
+  // Not signed in, where the runtime could be asked: the remedy is on the page.
+  const signedOut = agent(account({ signed_in: false, by: null, email: null, expires_at: null }), { ready: false, missing: 'credentials' })
+  assert.equal(signedOut.says, 'Installed, and not signed in')
+  assert.match(signedOut.how, /^Sign in below/)
+  // Where it could not be asked, nothing is made of what it did not say.
+  const unknown = agent({ ...account(), known: false })
+  assert.match(unknown.how, /not tried/)
+
+  // When it ends, in days — and nothing said of one that has no end known.
+  assert.deepEqual(
+    [signInEnds(account(), NOW).days, signInEnds(account(), NOW).soon, signInEnds(account(), NOW).over],
+    [27, false, false],
+  )
+  assert.deepEqual([inDays(0), inDays(1), inDays(5)], ['today', 'tomorrow', 'in 5 days'])
+  assert.equal(signInEnds(account({ expires_at: null }), NOW), null)
+  assert.equal(signInEnds(account({ signed_in: false }), NOW), null)
+  assert.equal(signInEnds(null, NOW), null)
+  assert.equal(signInEnds(account({ expires_at: 'not a date' }), NOW), null)
 })

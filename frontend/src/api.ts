@@ -152,7 +152,11 @@ export interface DocumentRecord {
   details_by: string | null
   title: string | null
   authors: string | null
+  /** Its authors in the paper's order, each with who they are (see `AuthorRecord`). */
+  author_list?: { author_id: string; name: string }[]
   year: number | null
+  /** Where the paper is on the web for anyone to read, when that is known. */
+  url?: string | null
   page_count: number | null
   byte_size: number
   imported_at: string
@@ -177,10 +181,68 @@ export interface DocumentRecord {
   summary_revision?: string
 }
 
+/**
+ * An author: whoever a paper names, with what is kept of them beyond that —
+ * their own page, where they work, a note.
+ */
+export interface AuthorRecord {
+  author_id: string
+  name: string
+  /** Other ways the name is written, which are this same person. */
+  aliases: string[]
+  homepage: string | null
+  affiliation: string | null
+  note: string | null
+  details_by: string | null
+  /** Whether anything is kept of them, beyond what the papers say. */
+  recorded: boolean
+  /** The papers that are theirs. */
+  document_ids: string[]
+}
+
+/** What can be said of an author: given, it replaces; given empty, it is taken away. */
+export interface AuthorDetails {
+  name?: string
+  homepage?: string
+  affiliation?: string
+  note?: string
+  aliases?: string[]
+}
+
 export interface TagCount {
   tag: string
   /** How many papers carry it. */
   count: number
+}
+
+/**
+ * The agent's sign-in to its provider, as its own runtime tells of it: whether
+ * there is one, whose, and when it ends. Asked of the runtime, not guessed at.
+ */
+export interface AgentAccount {
+  /** False where the runtime could not be asked: the rest then says nothing. */
+  known: boolean
+  signed_in: boolean
+  /** How, in the runtime's word: `claude.ai`, `oauth_token`, `api_key`, `none`. */
+  method: string | null
+  /** A credential the server was started with, or a sign-in the runtime keeps. */
+  by: 'environment' | 'sign-in' | null
+  email: string | null
+  organization: string | null
+  plan: string | null
+  /** When a sign-in ends; null for a key or a token, of which nothing is known. */
+  expires_at: string | null
+  /** The credentials the server was started with: their names only. */
+  environment: string[]
+  /** Those of them not used, because a sign-in was made from this page. */
+  set_aside: string[]
+  /** A sign-in begun and waiting for its code: the page to sign in at. */
+  signing_in: { url: string } | null
+  /**
+   * Whether the sign-in was made from this page, and so is this page's to
+   * end: one made at a terminal on the same machine is not.
+   */
+  made_here?: boolean
 }
 
 export interface AgentStatus {
@@ -199,10 +261,21 @@ export interface AgentStatus {
   /** What a session gets when it picks nothing. */
   default_model?: string | null
   default_effort?: string | null
+  /** Where its sign-in stood when last asked; null where it has none to ask after. */
+  account?: AgentAccount | null
 }
 
 /** Whether the agent may fetch papers from the web. */
 export type DownloadMode = 'always' | 'ask' | 'never'
+
+/** Whether the agent may search the web and read the pages it finds. */
+export type WebMode = 'always' | 'ask' | 'never'
+
+/** What the reader lets the agent do beyond the project. */
+export interface AgentLeave {
+  downloads: DownloadMode
+  web: WebMode
+}
 
 /** The reader's answer when the agent asks leave to do something. */
 export type PermissionAnswer = 'allow' | 'always' | 'deny'
@@ -211,13 +284,15 @@ export interface ProjectState {
   project: { name: string; root: string; schema_version: number }
   agent: AgentStatus
   documents: DocumentRecord[]
+  /** Everyone a paper names, and everyone something is kept of; by surname. */
+  authors?: AuthorRecord[]
   tags: TagCount[]
   notes: NoteSummary[]
   conversations: ConversationSummary[]
   /** The lines of work in the project, the one used latest first. */
   workspaces?: WorkspaceSummary[]
   latest_seq: number
-  settings?: { downloads: DownloadMode }
+  settings?: Partial<AgentLeave>
   /** Whether the server asks for a password, and so has a session to end. */
   auth?: { password: boolean }
   /** Whether the server answers MCP: it was started with a token for it. */
@@ -650,11 +725,22 @@ export const api = {
     request<RelatedToPaper>(`/related?document_id=${encodeURIComponent(id)}`),
   setDetails: (
     id: string,
-    details: { title?: string; authors?: string; year?: number },
+    details: { title?: string; authors?: string; year?: number; url?: string },
   ) =>
     request<DocumentRecord>(`/documents/${encodeURIComponent(id)}/details`, {
       method: 'PUT',
       body: JSON.stringify(details),
+    }),
+  /** Keep something of an author: their page, where they work, a note. */
+  setAuthor: (id: string, details: AuthorDetails) =>
+    request<AuthorRecord>(`/authors/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(details),
+    }),
+  /** Take away what is kept of an author. The papers that name them still do. */
+  forgetAuthor: (id: string) =>
+    request<{ author_id: string; forgotten: boolean }>(`/authors/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
   deleteDocument: (id: string) =>
     request<{ deleted: string; references_marked_missing: string[] }>(
@@ -763,11 +849,19 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ model, effort }),
     }),
-  setDownloads: (downloads: DownloadMode) =>
-    request<{ downloads: DownloadMode }>('/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ downloads }),
-    }),
+  /** Where the agent's sign-in stands, asked of its runtime now. */
+  account: () => request<AgentAccount>('/agent/account'),
+  /** Begin a sign-in: the address of the provider's page to sign in at. */
+  beginSignIn: () => request<{ url: string; expires_in_seconds: number }>('/agent/sign-in', { method: 'POST' }),
+  /** Hand over the code that page gave. Rejects with why, where it was not taken. */
+  finishSignIn: (code: string) =>
+    request<AgentAccount>('/agent/sign-in/code', { method: 'POST', body: JSON.stringify({ code }) }),
+  cancelSignIn: () => request<void>('/agent/sign-in', { method: 'DELETE' }),
+  /** End the sign-in made here; the agent goes back to what the server was started with. */
+  signOutAgent: () => request<AgentAccount>('/agent/sign-out', { method: 'POST' }),
+  /** Change what the agent may do beyond the project; what is left out stays. */
+  setLeave: (change: Partial<AgentLeave>) =>
+    request<AgentLeave>('/settings', { method: 'PUT', body: JSON.stringify(change) }),
   answerPermission: (requestId: string, answer: PermissionAnswer) =>
     request<{ request_id: string; answer: string }>(
       `/permissions/${encodeURIComponent(requestId)}`,
