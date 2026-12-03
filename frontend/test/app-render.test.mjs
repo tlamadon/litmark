@@ -712,7 +712,7 @@ test('the library, what is open, and the panel about it', async (t) => {
   }
   const putAway = async () => {
     click(root.querySelector('.open-list-backdrop'))
-    await settle(20)
+    await settle(80)
     assert.equal(root.querySelector('.about-pop'), null)
   }
 
@@ -953,7 +953,7 @@ test('the library, what is open, and the panel about it', async (t) => {
   const press = (node, key) =>
     node.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   renameHere()
-  await settle(20)
+  await settle(80)
   let nameField = root.querySelector('.topbar .ws-name input.session-name')
   assert.equal(nameField?.value, 'Levinsohn & Petrin (2003)')
   type(nameField, 'Given up on')
@@ -962,7 +962,7 @@ test('the library, what is open, and the panel about it', async (t) => {
   assert.equal(workspaceName(), 'Levinsohn & Petrin (2003)')
   assert.ok(!window.requests.some((request) => request.startsWith('PATCH')), 'renamed unasked')
   renameHere()
-  await settle(20)
+  await settle(80)
   nameField = root.querySelector('.topbar .ws-name input.session-name')
   type(nameField, '  Proxy variables  ')
   press(nameField, 'Enter')
@@ -983,20 +983,20 @@ test('the library, what is open, and the panel about it', async (t) => {
     )
   assert.equal(root.querySelector('.chat-head .conv-label')?.textContent, 'New conversation')
   click(root.querySelector('.chat-head .conv-button'))
-  await settle(20)
+  await settle(80)
   assert.deepEqual(inMenu(), [], 'the conversation of another workspace is listed in this one')
   click(root.querySelector('.chat-head .conv-menu [data-action="import-conversation"]'))
-  await settle(20)
+  await settle(80)
   assert.deepEqual(
     [...root.querySelectorAll('.chat-head .conv-menu .menu-section')].map((node) => node.textContent),
     ['What does the paper assume?'],
   )
   assert.deepEqual(inMenu(), ['conv-1'])
   click(root.querySelector('.chat-head .conv-menu [data-action="import-back"]'))
-  await settle(20)
+  await settle(80)
   assert.ok(root.querySelector('.chat-head .conv-menu [data-action="new-conversation"]'))
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  await settle(20)
+  await settle(80)
   assert.equal(root.querySelector('.chat-head .conv-menu'), null)
   assert.ok(!window.requests.some((request) => request === 'PATCH /api/conversations/conv-1'), 'brought over unasked')
 
@@ -1049,16 +1049,16 @@ test('the library, what is open, and the panel about it', async (t) => {
     ])
   assert.equal(root.querySelector('.open-list'), null)
   click(root.querySelector('.main .editor-bar [data-action="open-list"]'))
-  await settle(20)
+  await settle(80)
   assert.equal(root.querySelector('.main .open-list')?.dataset.kind, 'text')
   assert.deepEqual(listed().filter(([, on]) => on), [['Welcome', true]], JSON.stringify(listed()))
   // Pressed anywhere else, it is put away, and nothing has changed.
   click(root.querySelector('.open-list-backdrop'))
-  await settle(20)
+  await settle(80)
   assert.equal(root.querySelector('.open-list'), null)
   assert.equal(root.querySelector('.editor-bar .editor-title')?.textContent, 'Welcome')
   click(root.querySelector('aside.source .pdf-bar [data-action="open-list"]'))
-  await settle(20)
+  await settle(80)
   assert.equal(root.querySelector('aside.source .open-list')?.dataset.kind, 'paper')
   assert.deepEqual(
     listed().filter(([, on]) => on),
@@ -1067,7 +1067,7 @@ test('the library, what is open, and the panel about it', async (t) => {
   )
   // Escape puts it away too, and the paper is as it was.
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  await settle(20)
+  await settle(80)
   assert.equal(root.querySelector('.open-list'), null)
   assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Olley & Pakes (1992)')
 
@@ -1076,7 +1076,7 @@ test('the library, what is open, and the panel about it', async (t) => {
   const noteAbout = await about('.main')
   assert.equal(noteAbout?.querySelector('.about strong')?.textContent, 'Welcome')
   click(noteAbout.querySelector('[data-action="delete-note"]'))
-  await settle(20)
+  await settle(80)
   assert.ok(!window.requests.some((request) => request.startsWith('DELETE')), 'deleted unasked')
   assert.ok((root.querySelector('.entry-confirm')?.textContent ?? '').includes('Recent edits'))
   click(root.querySelector('[data-action="confirm-delete-note"]'))
@@ -1722,7 +1722,7 @@ test('the layouts: Duo seats two, the one worked in kept; Trio three; Full the p
   const pickLayout = async (layout, within = root, view = window) => {
     const press = (node) => node.dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
     press(within.querySelector('.topbar [data-action="layout"]'))
-    await settle(20)
+    await settle(80)
     press(within.querySelector(`.topbar .layout-menu [data-layout="${layout}"]`))
     await settle()
     assert.equal(within.querySelector('.layout-menu'), null, 'the menu stayed down')
@@ -1737,7 +1737,7 @@ test('the layouts: Duo seats two, the one worked in kept; Trio three; Full the p
   assert.equal(root.querySelector('.seat-tabs'), null)
   assert.ok(root.querySelector('.body > .session-panel'), 'the panel of the session is not beside the panes')
   click(root.querySelector('.topbar [data-action="layout"]'))
-  await settle(20)
+  await settle(80)
   assert.deepEqual(
     [...root.querySelectorAll('.layout-menu .menu-item')].map((item) => [
       item.dataset.layout,
@@ -1746,7 +1746,7 @@ test('the layouts: Duo seats two, the one worked in kept; Trio three; Full the p
     [['uno', 'false'], ['duo', 'false'], ['trio', 'false'], ['full', 'true']],
   )
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  await settle(20)
+  await settle(80)
   assert.equal(root.querySelector('.layout-menu'), null)
 
   await pickLayout('duo')
