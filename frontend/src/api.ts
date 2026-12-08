@@ -209,6 +209,31 @@ export interface AuthorDetails {
   aliases?: string[]
 }
 
+/** The run writing a paper's summary, or waiting its turn to. */
+export interface SummaryRun {
+  run_id: string
+  status: 'queued' | 'running'
+  /** Where it can be watched: the conversation background work is had in. */
+  conversation_id: string
+  since: string
+}
+
+/** A paper's summary, and where it stands. */
+export interface SummaryRecord {
+  document_id: string
+  text: string | null
+  revision: string | null
+  status: string
+  error: string | null
+  /** The run at it now; null, or absent from an older server, when none is. */
+  run?: SummaryRun | null
+  /** Whether a summary has been written: the reader's comments are not one. */
+  written?: boolean
+  extraction_status?: string | null
+  extraction_quality: string | null
+  extraction_warnings: string[]
+}
+
 export interface TagCount {
   tag: string
   /** How many papers carry it. */
@@ -662,16 +687,7 @@ export const api = {
       warnings: string[]
       pages: PageRecord[]
     }>(`/documents/${encodeURIComponent(id)}/pages`),
-  summary: (id: string) =>
-    request<{
-      document_id: string
-      text: string | null
-      revision: string | null
-      status: string
-      error: string | null
-      extraction_quality: string | null
-      extraction_warnings: string[]
-    }>(`/documents/${encodeURIComponent(id)}/summary`),
+  summary: (id: string) => request<SummaryRecord>(`/documents/${encodeURIComponent(id)}/summary`),
   saveSummary: (id: string, text: string, expected_revision: string | null) =>
     request<{ document_id: string; revision: string }>(
       `/documents/${encodeURIComponent(id)}/summary`,

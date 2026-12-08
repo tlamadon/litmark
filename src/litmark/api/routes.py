@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..agent.base import RunContext
 from ..agent.tools import USER, dispatch
+from ..comments import without_comments
 from ..documents import QUEUED, normalize_tags
 from ..errors import InvalidInput, NotFound, RevisionConflict
 from ..events import format_sse
@@ -608,6 +609,13 @@ def build_router() -> APIRouter:
             "revision": revision_of(text) if text is not None else None,
             "status": document.summary.get("status"),
             "error": document.summary.get("error"),
+            # The run writing it now, or waiting its turn to: said on the page
+            # of the summary, with the way to watch it. Null when none is.
+            "run": services.runner.summary_run(document_id),
+            # Whether one has been written: the reader's comments on the paper
+            # are kept in the same file, and are not a summary.
+            "written": bool(without_comments(text).strip()),
+            "extraction_status": document.extraction.get("status"),
             "extraction_quality": document.extraction.get("quality"),
             "extraction_warnings": document.extraction.get("warnings") or [],
         }

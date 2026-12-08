@@ -118,6 +118,8 @@ export interface MarkdownEditorProps {
   openMenu?: { open: boolean; onPress: () => void }
   /** Drawn at the far end of the bar: there, the way to the panel about the text. */
   barEnd?: ComponentChildren
+  /** Said under the bar, over the text: where a summary stands while it is not there yet. */
+  notice?: ComponentChildren
 }
 
 /** A step back: what it goes to, and the going. */
@@ -660,6 +662,8 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         </div>
         {props.barEnd}
       </div>
+
+      {props.notice}
 
       {state.kind === 'conflict' && (
         <div class="conflict" role="alert">

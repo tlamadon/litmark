@@ -818,6 +818,12 @@ so a link on some site cannot put a paper in your library. The bookmark holds
 the address this Litmark was open at when you dragged it; drag it again if
 that changes.
 
+**Once the paper is in, the page offers where to open it**: your workspaces,
+the one worked in latest first, and a new one. A press goes there with the
+paper open — it does not have to be found again from inside. A paper that was
+in the library already is offered the same way, and a workspace that has it
+open says so.
+
 The file is fetched by Litmark, not by your browser, and as narrowly as the
 agent's downloads are: `http`/`https`, a host on the public internet, a PDF.
 So a paper only your library or a subscription gives you is refused by its
@@ -1111,6 +1117,21 @@ While the pen is out, the page takes no scrolling from the browser — it would
 scroll for the stylus too — and Litmark moves the paper for your finger
 itself, without the glide a flick has elsewhere. Put the pen away and
 scrolling is the browser's again.
+
+## A summary on its way
+
+A paper just added has no summary yet, and the page of its summary says what is
+being done about that rather than standing empty: that the paper's **text is
+being read**; that a summary is **waiting its turn**, while the agent is at
+other work; that it is **being written** — and then the summary takes its
+place. While a run is at it, the notice has a link, **Watch it being written**,
+that opens the agent's own account of that run in the chat (the conversation
+*Background work* is had in): what it reads, what it cites, what it writes.
+
+The same notice says when a summary is being **written again** (the one on the
+page is then the one before), when one **could not be written** and why, with
+**Try again**, and when there is none and no agent to write one. Every open
+window is told as a summary moves, so the paper's card and the page agree.
 
 ## The summarizing skill
 

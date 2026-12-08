@@ -1365,6 +1365,179 @@ test('the agent is signed in again from the settings page, before its sign-in en
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 
+test('a paper added from its page is opened from there, in a workspace or a new one', async (t) => {
+  const added = {
+    ...STATE.documents[0],
+    document_id: 'doc-002',
+    display_title: 'The Dynamics of Productivity',
+    title: 'The Dynamics of Productivity',
+    label: 'Olley & Pakes (1996)',
+    tags: [],
+    extraction: { status: 'pending', quality: null, warnings: [], error: null },
+    summary: { status: 'none', error: null, generated_at: null },
+    summary_text: null,
+  }
+  const named = { ...WORKSPACE, workspace_id: 'ws-2', title: 'Minimum wage', untitled: false, updated_at: '2026-01-02T00:00:00Z' }
+  const away = { ...WORKSPACE, workspace_id: 'ws-3', title: 'Put away', untitled: false, closed: true }
+  const routesFor = () => {
+    const routes = new Map(ROUTES)
+    routes.set('/api/state', { ...STATE, documents: [STATE.documents[0], added], workspaces: [named, WORKSPACE, away] })
+    routes.set('/api/workspaces', { workspaces: [named, WORKSPACE, away] })
+    routes.set('/api/documents/fetch', { document: added, duplicate: false, url: 'https://example.org/op.pdf' })
+    routes.set('/api/documents/doc-002/summary', { document_id: 'doc-002', text: null, revision: null, status: 'none', error: null, run: null, written: false, extraction_status: 'pending' })
+    routes.set('/api/related?paper', { notes: [], mentions: [], mentioned_by: [], same_tags: [] })
+    return routes
+  }
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const run = (dom) => {
+    const errors = []
+    dom.window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+    dom.window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+    dom.window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+    return errors
+  }
+
+  // ---- the page the bookmark opens: the paper is added, and then there is somewhere to go with it.
+  const adding = buildDom({ routes: routesFor(), at: '/add?url=https%3A%2F%2Fexample.org%2Fop&pdf=https%3A%2F%2Fexample.org%2Fop.pdf' })
+  t.after(() => adding.window.close())
+  const addErrors = run(adding)
+  await settle(100)
+  const page = adding.window.document.getElementById('app')
+  assert.equal(page.querySelector('.add-open'), null, 'somewhere to open it is offered before there is a paper')
+  page.querySelector('.add-card form').dispatchEvent(new adding.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle(250)
+  assert.ok(adding.window.requests.includes('POST /api/documents/fetch'))
+  assert.equal(page.querySelector('.add-paper-title').textContent, 'Olley & Pakes (1996)')
+  // The workspaces not put away, the one worked in latest first and marked as the
+  // likely one, each by the name it goes by; and a new one.
+  const places = [...page.querySelectorAll('.add-open a')].map((link) => [
+    link.dataset.workspace,
+    link.textContent,
+    link.getAttribute('href'),
+    link.className,
+  ])
+  assert.deepEqual(places, [
+    ['ws-2', 'Minimum wage', '/w/ws-2?open=doc-002', 'primary'],
+    ['ws-1', 'What does the paper assume?', '/w/ws-1?open=doc-002', 'ghost'],
+    ['new', 'A new workspace', '/?open=doc-002', 'ghost'],
+  ])
+  assert.deepEqual(addErrors, [], `runtime errors: ${addErrors.map((e) => e?.stack ?? e).join('\n')}`)
+
+  // ---- gone to a workspace that way, the paper is opened in it; and the
+  // address is the workspace's alone, so that a reload opens nothing again.
+  const there = buildDom({ routes: routesFor(), at: '/w/ws-1?open=doc-002' })
+  t.after(() => there.window.close())
+  const thereErrors = run(there)
+  await settle(500)
+  const root = there.window.document.getElementById('app')
+  assert.equal(there.window.location.pathname + there.window.location.search, '/w/ws-1')
+  assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Olley & Pakes (1996)')
+  assert.equal(root.querySelector('.library'), null, 'where something is opened from is over the paper')
+  assert.ok(!there.window.requests.includes('POST /api/workspaces'), 'a workspace was made unasked')
+  // Its text is still being read: the page of its summary says so, and is not just empty.
+  const notice = root.querySelector('.main .summary-notice')
+  assert.equal(notice?.dataset.standing, 'reading')
+  assert.match(notice.textContent, /text is being read/)
+  assert.deepEqual(thereErrors, [], `runtime errors: ${thereErrors.map((e) => e?.stack ?? e).join('\n')}`)
+
+  // ---- with no workspace named, a new one is made for it.
+  const fresh = buildDom({ routes: routesFor(), at: '/?open=doc-002' })
+  t.after(() => fresh.window.close())
+  const freshErrors = run(fresh)
+  await settle(600)
+  assert.ok(fresh.window.requests.includes('POST /api/workspaces'), fresh.window.requests.join('\n'))
+  assert.match(fresh.window.location.pathname, /^\/w\/ws-\d+$/)
+  assert.equal(fresh.window.location.search, '')
+  assert.equal(
+    fresh.window.document.querySelector('#app aside.source .pdf-title')?.textContent,
+    'Olley & Pakes (1996)',
+  )
+  assert.deepEqual(freshErrors, [], `runtime errors: ${freshErrors.map((e) => e?.stack ?? e).join('\n')}`)
+
+  // ---- a paper that is not there, or an address that asks for something
+  // else than a paper, opens nothing and makes nothing.
+  const none = buildDom({ routes: routesFor(), at: '/?open=doc-404' })
+  t.after(() => none.window.close())
+  run(none)
+  await settle(400)
+  assert.ok(!none.window.requests.includes('POST /api/workspaces'))
+  assert.equal(none.window.location.pathname + none.window.location.search, '/')
+})
+
+test('a summary on its way says where it stands, and leads to the agent writing it', async (t) => {
+  const BACKGROUND = { ...CONVERSATION, conversation_id: 'conv-bg', title: 'Background work', kind: 'system', workspace_id: null }
+  const paper = (summary) => ({ ...STATE.documents[0], label: 'Olley & Pakes (1996)', summary: { status: summary, error: null, generated_at: null }, summary_text: null })
+  const routes = new Map(ROUTES)
+  routes.set('/api/state', { ...STATE, documents: [paper('queued')], conversations: [CONVERSATION, BACKGROUND] })
+  routes.set('/api/conversations', { conversations: [CONVERSATION, BACKGROUND] })
+  routes.set('/api/conversations/conv-bg', { ...BACKGROUND, backend_session_id: null, messages: [], runs: [], turns: [], latest_seq: 10 })
+  const standing = (over) => ({
+    document_id: 'doc-001', text: null, revision: null, status: 'queued', error: null, written: false,
+    extraction_status: 'ok', extraction_quality: 'ok', extraction_warnings: [],
+    run: { run_id: 'run-9', status: 'queued', conversation_id: 'conv-bg', since: '2026-01-01T00:00:00Z' },
+    ...over,
+  })
+  routes.set('/api/documents/doc-001/summary', standing())
+  routes.set('/api/documents/doc-001/summarize', { queued: true, run_id: 'run-10', status: 'queued' })
+  routes.set('/api/related?paper', { notes: [], mentions: [], mentioned_by: [], same_tags: [] })
+  const dom = buildDom({ routes })
+  const { window } = dom
+  t.after(() => window.close())
+  const errors = []
+  window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+  window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  await settle(300)
+  const root = window.document.getElementById('app')
+  const notice = () => root.querySelector('.main .summary-notice')
+  const told = (seq, type, more = {}) =>
+    window.sources.at(-1).emit({ seq, type, conversation_id: 'conv-bg', run_id: 'run-9', ...more })
+
+  click(root.querySelector('.library .card.paper .card-open'))
+  await settle(300)
+  // ---- waiting its turn: said, with the way to see what the agent is at instead.
+  assert.equal(notice()?.dataset.standing, 'queued')
+  assert.match(notice().textContent, /waiting its turn/)
+  assert.ok(notice().classList.contains('working'))
+
+  // ---- begun: every window hears of the run, and the page says it is being written.
+  routes.set('/api/documents/doc-001/summary', standing({ run: { run_id: 'run-9', status: 'running', conversation_id: 'conv-bg', since: '2026-01-01T00:00:00Z' } }))
+  told(30, 'run_started', { kind: 'summary', label: 'Summary of A Paper' })
+  await settle(250)
+  assert.equal(notice()?.dataset.standing, 'writing')
+  assert.match(notice().textContent, /is being written\. It appears here when it is done/)
+  const watch = notice().querySelector('[data-action="watch-summary"]')
+  assert.equal(watch.textContent, 'Watch it being written')
+  click(watch)
+  await settle(300)
+  // The agent's own account of it, in the chat: the conversation background work is had in.
+  assert.ok(window.requests.includes('GET /api/conversations/conv-bg'), window.requests.join('\n'))
+  assert.ok((root.querySelector('.composer')?.textContent ?? '').includes('Work the application started itself'))
+
+  // ---- written: the notice is gone, and the summary is what is on the page.
+  routes.set('/api/documents/doc-001/summary', standing({ text: '## Summary\n\nA dynamic model.\n', revision: 'rev-2', status: 'ready', written: true, run: null }))
+  routes.set('/api/state', { ...routes.get('/api/state'), documents: [paper('ready')] })
+  told(31, 'file_changed', { change_id: 'chg-2', target_kind: 'summary', target_id: 'doc-001', summary: 'Wrote the summary' })
+  told(32, 'done', { terminal_reason: 'endTurn', status: 'succeeded' })
+  await settle(400)
+  assert.equal(notice(), null, 'it is still said to be on its way')
+  assert.ok((root.querySelector('.main .cm-content')?.textContent ?? '').includes('A dynamic model.'))
+
+  // ---- one that failed says so, and is tried again from where it is said.
+  routes.set('/api/documents/doc-001/summary', standing({ status: 'failed', error: 'The run finished without writing a summary.', run: null }))
+  routes.set('/api/state', { ...routes.get('/api/state'), documents: [paper('failed')] })
+  told(33, 'document_updated', { document_ids: ['doc-001'], conversation_id: null, run_id: null })
+  await settle(400)
+  assert.equal(notice()?.dataset.standing, 'failed')
+  assert.match(notice().textContent, /could not be written\. The run finished without writing a summary\./)
+  click(notice().querySelector('[data-action="write-summary-here"]'))
+  await settle(100)
+  assert.ok(window.requests.includes('POST /api/documents/doc-001/summarize'))
+  assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
+})
+
 test('authors: who wrote a paper, what is kept of them, and the way to their page', async (t) => {
   const paper = (id, label, title, more) => ({
     ...STATE.documents[0],

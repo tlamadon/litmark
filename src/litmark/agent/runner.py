@@ -33,6 +33,7 @@ from ..documents import QUEUED, READY, UNAVAILABLE, DocumentStore
 from ..errors import AgentUnavailable, InvalidInput, NotFound
 from ..events import (
     CONVERSATION_UPDATED,
+    DOCUMENT_UPDATED,
     DONE,
     ERROR,
     MESSAGE_ADDED,
@@ -107,6 +108,8 @@ class AgentRunner:
         self._summary_queue: deque[str] = deque()
         # run id -> (prompt, context, conversation id), until the run starts.
         self._pending: dict[str, tuple[str, RunContext, str]] = {}
+        # The run writing each paper's summary, while one is (see `summary_run`).
+        self._summary_runs: dict[str, str] = {}
         # run id -> (conversation id, task), while the run is going.
         self._running: dict[str, tuple[str, asyncio.Task[None]]] = {}
         self._wake = asyncio.Event()
@@ -542,14 +545,14 @@ class AgentRunner:
         if document.extraction.get("status") != "ok":
             return None
         if document.extraction.get("quality") == "none":
-            self._documents.set_summary_status(
+            self._summary_status(
                 document_id,
                 UNAVAILABLE,
                 error="No text could be extracted, so no summary can be written.",
             )
             return None
         if not self._backend.availability().ready:
-            self._documents.set_summary_status(
+            self._summary_status(
                 document_id,
                 UNAVAILABLE,
                 error="Connect an agent backend to generate summaries.",
@@ -568,7 +571,7 @@ class AgentRunner:
             # since the last summary is in the next one.
             skill=str(read_skill(self._workspace)["text"]),
         )
-        self._documents.set_summary_status(document_id, QUEUED)
+        self._summary_status(document_id, QUEUED)
         result = self.submit(
             # Background work has a conversation of its own, so a summary never
             # lands in the middle of what the user is discussing.
@@ -578,7 +581,43 @@ class AgentRunner:
             kind="summary",
             label=f"Summary of {document.display_title}",
         )
+        # Which run is writing it, for as long as one is: the page of the
+        # summary says so, and leads to the run. Not kept beyond this process,
+        # as the run is not.
+        self._summary_runs[document_id] = str(result["run_id"])
+        # Told again now that the run can be found: a window that asked at
+        # the first telling was a moment too early to be given it.
+        self._bus.publish(DOCUMENT_UPDATED, {"document_ids": [document_id]})
         return str(result["run_id"])
+
+    def _summary_status(self, document_id: str, status: str, *, error: str | None = None) -> None:
+        """Record where a paper's summary stands, and tell every open window.
+
+        It was recorded and not told: a summary that failed, or was queued
+        from elsewhere, showed as it had stood until something else made the
+        page ask again.
+        """
+        self._documents.set_summary_status(document_id, status, error=error)
+        self._bus.publish(DOCUMENT_UPDATED, {"document_ids": [document_id]})
+
+    def summary_run(self, document_id: str) -> dict[str, Any] | None:
+        """The run now writing a paper's summary, or waiting its turn to; ``None`` if none is."""
+        run_id = self._summary_runs.get(document_id)
+        if run_id is None:
+            return None
+        row = self._db.query_one(
+            "SELECT id, status, conversation_id, started_at FROM runs WHERE id = ?", (run_id,)
+        )
+        if row is None or row["status"] not in (QUEUED_STATUS, RUNNING):
+            self._summary_runs.pop(document_id, None)  # Over, however it ended.
+            return None
+        return {
+            "run_id": row["id"],
+            "status": row["status"],
+            # Where it can be watched: the conversation background work is had in.
+            "conversation_id": row["conversation_id"],
+            "since": row["started_at"],
+        }
 
     async def cancel(self, run_id: str) -> dict[str, Any]:
         """Stop a run, cancelling backend work rather than hiding its output."""
@@ -943,7 +982,7 @@ class AgentRunner:
         for document_id in context.document_ids:
             with contextlib.suppress(NotFound):
                 if not self._summarized(document_id):
-                    self._documents.set_summary_status(document_id, "failed", error=message)
+                    self._summary_status(document_id, "failed", error=message)
 
     def _persist_assistant(
         self, conversation_id: str, run_id: str, parts: list[str], kind: str
@@ -989,12 +1028,12 @@ class AgentRunner:
             except NotFound:
                 continue
             if errored:
-                self._documents.set_summary_status(document_id, "failed", error=errored)
+                self._summary_status(document_id, "failed", error=errored)
             elif self._summarized(document_id):
                 if document.summary.get("status") != READY:
-                    self._documents.set_summary_status(document_id, READY)
+                    self._summary_status(document_id, READY)
             else:
-                self._documents.set_summary_status(
+                self._summary_status(
                     document_id,
                     "failed",
                     error="The run finished without writing a summary.",

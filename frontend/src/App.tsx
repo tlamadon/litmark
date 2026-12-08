@@ -31,6 +31,7 @@ import {
   type RelatedToNote,
   type RelatedToPaper,
   type SearchHit,
+  type SummaryRecord,
   type SelectionIn,
   type SyncState,
 } from './api'
@@ -90,6 +91,8 @@ import {
 import type { InkNews } from './pdf/useInk'
 import {
   addressOf,
+  paperInAddress,
+  workspaceName,
   besideClosed,
   closed,
   conversationsOf,
@@ -105,6 +108,7 @@ import {
 } from './Sessions'
 import type { HomeLists } from './homeSearch'
 import { inDays, signInEnds } from './setupItems'
+import { SummaryNotice } from './SummaryNotice'
 import { Settings } from './Settings'
 import { SessionPanel } from './SessionPanel'
 import { Related, Sidebar, type Subject } from './Sidebar'
@@ -251,6 +255,10 @@ export function App() {
   const [stream, setStream] = useState<EventStream | null>(null)
   // Bumped when an agent edit lands, so a clean buffer follows the file.
   const [fileTick, setFileTick] = useState(0)
+  // Bumped when a run is queued, begins or ends, in any conversation.
+  const [runTick, setRunTick] = useState(0)
+  // The summary on show, as the server last told of it: where it stands.
+  const [summaryInfo, setSummaryInfo] = useState<SummaryRecord | null>(null)
   // The ink on a paper was saved from another window, or came in from git.
   const [inkNews, setInkNews] = useState<InkNews | null>(null)
 
@@ -801,6 +809,15 @@ export function App() {
       // workspaces names a conversation: it leads to the workspace that is in.
       const addressed = workspaceInAddress(window.location.pathname)
       const old = sessionInAddress(window.location.pathname)
+      // A paper the address asks to have opened there: where the page a
+      // paper is added from sends the reader on to. Asked once — the address
+      // is the workspace's alone from here, so a reload opens nothing again.
+      const asked = paperInAddress(window.location.search)
+      const wanted =
+        asked && next.documents.some((document) => document.document_id === asked) ? asked : null
+      if (window.location.search) {
+        window.history.replaceState(null, '', window.location.pathname)
+      }
       const viaOld = old
         ? next.conversations.find((c) => c.conversation_id === old && c.kind === 'chat')
         : undefined
@@ -808,14 +825,17 @@ export function App() {
         known.find((w) => w.workspace_id === addressed)?.workspace_id ??
         known.find((w) => w.workspace_id === viaOld?.workspace_id)?.workspace_id ??
         null
+      // Opened once the workspace is on screen (see `pendingOpen`).
+      if (wanted && (opening || !addressed)) pendingOpen.current = { kind: 'paper', id: wanted }
       if (opening) {
         openWorkspace(opening, 'replace', viaOld?.conversation_id ?? null)
-      } else if (known.length === 0) {
+      } else if (known.length === 0 || (wanted && !addressed)) {
         // A project nobody has worked in yet: there is nothing to list, so
-        // the first workspace is made, and the window is in it.
+        // the first workspace is made, and the window is in it. So too for a
+        // paper asked to be opened in a new workspace.
         try {
           const made = await api.createWorkspace()
-          known = [made.workspace]
+          known = [made.workspace, ...known]
           setWorkspaces(known)
           workspacesRef.current = known
           conversationsRef.current = [...next.conversations, made.conversation]
@@ -823,6 +843,7 @@ export function App() {
           openWorkspace(made.workspace.workspace_id, 'replace')
         } catch {
           /* the page of workspaces says there is none, and has the way to make one */
+          pendingOpen.current = null
         }
       } else if (
         window.location.pathname !== HOME_ADDRESS &&
@@ -884,6 +905,10 @@ export function App() {
           refreshTimer.current = window.setTimeout(() => void refreshConversations(), 150)
         }
         if (event.type === 'workspace_updated') void refreshWorkspaces()
+        // A run was queued, begun or ended: where a summary on show stands may have moved.
+        if (event.type === 'run_queued' || event.type === 'run_started' || event.type === 'done') {
+          setRunTick((tick) => tick + 1)
+        }
         const finished = event.conversation_id
         if (event.type === 'done' && finished && finished !== conversationRef.current) {
           setUnread((current) => new Set(current).add(finished))
@@ -1073,6 +1098,37 @@ export function App() {
   useEffect(() => {
     if (fileTick > 0 && !dirty) void reloadBuffer()
   }, [fileTick])
+
+  // Where the summary on show stands — its text being read, a summary waiting
+  // its turn, one being written, and by which run — asked again whenever
+  // something that could move it has happened: a run begun or ended, a file
+  // written, the paper's own record changed.
+  const summaryOnShow = target.kind === 'summary' ? target.documentId : null
+  const summarizedPaper = summaryOnShow
+    ? state?.documents.find((document) => document.document_id === summaryOnShow)
+    : undefined
+  useEffect(() => {
+    if (!summaryOnShow) {
+      setSummaryInfo(null)
+      return
+    }
+    let gone = false
+    api.summary(summaryOnShow).then(
+      (found) => {
+        if (!gone) setSummaryInfo(found)
+      },
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
+  }, [
+    summaryOnShow,
+    fileTick,
+    runTick,
+    summarizedPaper?.summary.status,
+    summarizedPaper?.extraction.status,
+  ])
 
   /**
    * A new conversation in the workspace on screen. One in which nothing has
@@ -2067,21 +2123,12 @@ export function App() {
    * What a workspace goes by: the name it was given; failing one, what was
    * first asked in it; failing that, what is open in it.
    */
-  const workspaceLabel = (workspace: WorkspaceSummary): string => {
-    if (workspace.title) return workspace.title
-    const own = conversationsOf(conversations, workspace.workspace_id)
-    const asked = [...own]
-      .sort((a, b) => a.created_at.localeCompare(b.created_at))
-      .find((conversation) => !conversation.untitled)
-    if (asked) return asked.title
-    const seen = seenIn(workspace)
-    if (seen.target.kind === 'note') {
-      return notesById.get(seen.target.noteId)?.title ?? 'New workspace'
-    }
-    if (seen.target.kind === 'skill') return 'Summarizing skill'
-    const paperId = seen.target.kind === 'summary' ? seen.target.documentId : seen.documentId
-    return nameOf(state.documents.find((d) => d.document_id === paperId)) ?? 'New workspace'
-  }
+  const workspaceLabel = (workspace: WorkspaceSummary): string =>
+    workspaceName(workspace, seenIn(workspace), {
+      conversations,
+      note: (noteId) => notesById.get(noteId)?.title ?? null,
+      paper: (documentId) => nameOf(state.documents.find((d) => d.document_id === documentId)),
+    })
 
   /** What a workspace holds besides its conversations: the text and the paper open in it. */
   const heldBy = (workspace: WorkspaceSummary) =>
@@ -2438,6 +2485,26 @@ export function App() {
     />
   )
 
+  /** Have a paper's summary written, or written again; said if it cannot be. */
+  const summarize = async (documentId: string): Promise<void> => {
+    try {
+      const result = await api.summarize(documentId)
+      if (!result.queued) setInsertNotice(result.reason ?? 'No summary was queued.')
+    } catch (error) {
+      setInsertNotice(error instanceof Error ? error.message : 'No summary was queued.')
+    }
+  }
+  /**
+   * Watch a run of the agent's own — a summary being written — where every
+   * run is watched: in the chat, on the conversation background work is had in.
+   */
+  const watchRun = (conversationId: string): void => {
+    selectConversation(conversationId)
+    setShowChat(true)
+    summon('chat')
+    if (phone) setPhoneTab('chat')
+  }
+
   /** Go to what is peeked at: it takes the place of what was being read. */
   const openPeek = (shown: Peek): void => {
     setPeeks([])
@@ -2495,14 +2562,7 @@ export function App() {
         await refreshState()
       }}
       onSetTags={(documentId, tags) => void changeTags(() => api.setTags(documentId, tags))}
-      onSummarize={async (documentId) => {
-        try {
-          const result = await api.summarize(documentId)
-          if (!result.queued) setInsertNotice(result.reason ?? 'No summary was queued.')
-        } catch (error) {
-          setInsertNotice(error instanceof Error ? error.message : 'No summary was queued.')
-        }
-      }}
+      onSummarize={summarize}
       onReextract={(documentId) => void api.reextract(documentId)}
       onUndo={(change) => void undo(change)}
       onLoadChanges={async () => setChanges((await api.changes()).changes)}
@@ -2930,6 +2990,25 @@ export function App() {
                     label="About this text"
                     onPress={() => setAboutFor(aboutFor === 'text' ? null : 'text')}
                   />
+                }
+                // A summary not there yet says what is being done about it.
+                notice={
+                  target.kind === 'summary' &&
+                  summaryInfo?.document_id === target.documentId && (
+                    <SummaryNotice
+                      facts={{
+                        extraction: summarizedPaper?.extraction.status ?? summaryInfo.extraction_status,
+                        status: summaryInfo.status,
+                        error: summaryInfo.error,
+                        run: summaryInfo.run,
+                        // An older server does not say: gone by whether there is any text.
+                        written: summaryInfo.written ?? Boolean(summaryInfo.text?.trim()),
+                        agentReady: state.agent.ready,
+                      }}
+                      onWatch={watchRun}
+                      onWrite={() => void summarize(target.documentId)}
+                    />
+                  )
                 }
                 onPlace={(position) => textPlaces.current.set(docKey, position)}
                 // Where it was left: stepped back to, or put back from under the library.

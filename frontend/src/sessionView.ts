@@ -156,6 +156,44 @@ export function sessionInAddress(pathname: string): string | null {
 
 export const addressOf = (workspaceId: string): string => `/w/${workspaceId}`
 
+/**
+ * An address that opens a paper in a workspace — or, with none named, in a
+ * new one: where the page a paper is added from sends the reader on to.
+ */
+export const addressToOpen = (workspaceId: string | null, documentId: string): string =>
+  `${workspaceId ? addressOf(workspaceId) : HOME_ADDRESS}?open=${encodeURIComponent(documentId)}`
+
+/** The paper an address asks to have opened (`?open=doc-012`), if it asks for one. */
+export function paperInAddress(search: string): string | null {
+  const asked = new URLSearchParams(search).get('open')
+  return asked && /^[A-Za-z0-9_-]{1,64}$/.test(asked) ? asked : null
+}
+
+/**
+ * What a workspace goes by: the name it was given; failing one, what was
+ * first asked in it; failing that, what is open in it.
+ */
+export function workspaceName(
+  workspace: { workspace_id: string; title: string },
+  seen: SessionView,
+  known: {
+    conversations: readonly ConversationSummary[]
+    /** A note's title, and a paper's name; null for one no longer in the project. */
+    note: (noteId: string) => string | null
+    paper: (documentId: string) => string | null
+  },
+): string {
+  if (workspace.title) return workspace.title
+  const asked = [...conversationsOf(known.conversations, workspace.workspace_id)]
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .find((conversation) => !conversation.untitled)
+  if (asked) return asked.title
+  if (seen.target.kind === 'note') return known.note(seen.target.noteId) ?? 'New workspace'
+  if (seen.target.kind === 'skill') return 'Summarizing skill'
+  const paperId = seen.target.kind === 'summary' ? seen.target.documentId : seen.documentId
+  return (paperId ? known.paper(paperId) : null) ?? 'New workspace'
+}
+
 /** The page that lists the workspaces. */
 export const HOME_ADDRESS = '/'
 

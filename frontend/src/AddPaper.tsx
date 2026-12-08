@@ -9,14 +9,64 @@
  * bookmark — and the address is shown in full, so what is pressed for is seen.
  *
  * A page of its own, not a view of the application: it is opened beside the
- * paper's page, does one thing, and is closed.
+ * paper's page, does one thing, and is closed — or, the paper being in, goes
+ * on to it: the workspaces are offered, the one worked in latest first, and
+ * a new one, and a press opens the paper there. Before, the paper was added
+ * and then had to be found again from inside a workspace.
  */
 
-import { useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import { api, ApiError, type DocumentRecord } from './api'
+import { api, ApiError, type DocumentRecord, type ProjectState } from './api'
 import { bookmarklet, offeredIn } from './bookmarklet'
+import { ago } from './chat/ConversationMenu'
+import { nameOf } from './papers'
+import { addressToOpen, readView, workspaceName } from './sessionView'
 import { BOOKMARKED_KEY } from './setupItems'
+
+/** How many workspaces are offered by name: the ones worked in latest. */
+export const OFFERED_WORKSPACES = 5
+
+export interface OfferedWorkspace {
+  id: string
+  label: string
+  /** When it was last worked in. */
+  usedAt: string
+  /** The paper is open in it already. */
+  holds: boolean
+}
+
+/**
+ * The workspaces a paper just added can be opened in: those not put away,
+ * the one worked in latest first, each by the name it goes by. One that has
+ * the paper open already (a paper added twice) is put first, and says so.
+ */
+export function workspacesToOpenIn(
+  state: Pick<ProjectState, 'workspaces' | 'conversations' | 'documents' | 'notes'>,
+  documentId: string,
+  limit: number = OFFERED_WORKSPACES,
+): OfferedWorkspace[] {
+  const offered = (state.workspaces ?? [])
+    .filter((workspace) => !workspace.closed)
+    .map((workspace) => {
+      const seen = readView(workspace.view)
+      const name = workspaceName(workspace, seen, {
+        conversations: state.conversations,
+        note: (noteId) => state.notes.find((note) => note.note_id === noteId)?.title ?? null,
+        paper: (id) => nameOf(state.documents.find((document) => document.document_id === id)),
+      })
+      return {
+        id: workspace.workspace_id,
+        // One nothing was asked or opened in goes by no name of its own: said
+        // as what it is, beside the offer of a new one.
+        label: name === 'New workspace' ? 'The empty workspace' : name,
+        usedAt: workspace.updated_at,
+        holds: seen.papers.includes(documentId) || seen.documentId === documentId,
+      }
+    })
+  // As the server gives them — latest used first — but for where it is open already.
+  return [...offered.filter((one) => one.holds), ...offered.filter((one) => !one.holds)].slice(0, limit)
+}
 
 type Outcome =
   | { kind: 'asking' }
@@ -40,6 +90,23 @@ export function AddPaper() {
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'asking' })
   const [dragHint, setDragHint] = useState(false)
   const input = useRef<HTMLInputElement | null>(null)
+  // Where the paper can be opened, once it is in: null until the project has
+  // said what workspaces there are (and if it does not, the way in is plain).
+  const [places, setPlaces] = useState<OfferedWorkspace[] | null>(null)
+  const addedId = outcome.kind === 'added' ? outcome.document.document_id : null
+  useEffect(() => {
+    if (!addedId) return
+    let gone = false
+    api.state().then(
+      (state) => {
+        if (!gone) setPlaces(workspacesToOpenIn(state, addedId))
+      },
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
+  }, [addedId])
   const host = hostOf(address.trim())
   const busy = outcome.kind === 'fetching'
 
@@ -77,14 +144,52 @@ export function AddPaper() {
                 ? 'This paper is already in the library.'
                 : 'Added to the library. Its text is being read, and a summary follows where an agent is set up.'}
             </p>
-            <p class="add-actions">
-              <a class="primary" href="/">
-                Open Litmark
-              </a>
-              <button type="button" class="ghost" onClick={() => window.close()}>
-                Close this tab
-              </button>
-            </p>
+            {places === null ? (
+              <p class="add-actions">
+                <a class="primary" href="/">
+                  Open Litmark
+                </a>
+                <button type="button" class="ghost" onClick={() => window.close()}>
+                  Close this tab
+                </button>
+              </p>
+            ) : (
+              <>
+                <p class="add-open-head">Open it in</p>
+                <ul class="add-open" aria-label="Open the paper in a workspace">
+                  {places.map((place, index) => (
+                    <li key={place.id}>
+                      <a
+                        class={index === 0 ? 'primary' : 'ghost'}
+                        data-workspace={place.id}
+                        href={addressToOpen(place.id, outcome.document.document_id)}
+                        title="Open the paper in this workspace"
+                      >
+                        {place.label}
+                      </a>
+                      <span class="muted">
+                        {place.holds ? 'open there already' : ago(place.usedAt)}
+                      </span>
+                    </li>
+                  ))}
+                  <li>
+                    <a
+                      class={places.length === 0 ? 'primary' : 'ghost'}
+                      data-workspace="new"
+                      href={addressToOpen(null, outcome.document.document_id)}
+                      title="Begin a line of work from this paper"
+                    >
+                      A new workspace
+                    </a>
+                  </li>
+                </ul>
+                <p class="add-actions">
+                  <button type="button" class="ghost" onClick={() => window.close()}>
+                    Close this tab
+                  </button>
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <form
