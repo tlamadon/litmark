@@ -920,6 +920,11 @@ def build_router() -> APIRouter:
             conversation_id, body.model, body.effort
         )
 
+    @router.post("/conversations/{conversation_id}/compact", status_code=202)
+    async def compact_conversation(request: Request, conversation_id: str) -> dict[str, Any]:
+        """Have the agent put what it holds of a conversation into fewer words."""
+        return services_of(request).runner.compact(conversation_id)
+
     @router.put("/conversations/{conversation_id}/view", status_code=204)
     async def save_view(request: Request, conversation_id: str, body: ViewSave) -> Response:
         """Remember what was on screen with a conversation, to come back to."""

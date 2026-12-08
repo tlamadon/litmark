@@ -30,6 +30,7 @@ import { Composer } from './Composer'
 import { ConversationMenu, type ElsewhereGroup } from './ConversationMenu'
 import { transcriptOf, type Names, type OpenTarget } from './describe'
 import { TurnView } from './TurnView'
+import { latestContext } from './contextSize'
 import { isFinished, type Turn } from './turns'
 import { useConversation } from './useConversation'
 
@@ -403,6 +404,11 @@ export function Chat(props: ChatProps) {
         readOnly={background}
         leave={props.leave}
         onLeave={props.onLeave}
+        // What the latest reply said of the agent's context, and the way to compact it.
+        contextSize={latestContext(view.turns)}
+        onCompact={async () => {
+          if (props.currentId) await api.compact(props.currentId)
+        }}
         choice={choice}
         onChoice={(next) => void choose(next)}
         onDraft={setDraft}

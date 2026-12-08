@@ -143,7 +143,9 @@ class RunRequest:
     prompt: str
     context: RunContext
     backend_session_id: str | None = None
-    kind: str = "chat"  # "chat" or "summary"
+    # "chat"; "summary", background work; or "compact", which asks nothing new
+    # and has the backend put what the session holds into fewer words.
+    kind: str = "chat"
     # What the session chose to be answered by; None is the backend's default.
     model: str | None = None
     effort: str | None = None

@@ -97,6 +97,12 @@ ASK_AGAIN = (
     "write it in shorter parts."
 )
 
+# What the runtime is sent to have it put the session into fewer words: its own
+# command for it, taken as it stands and not as something asked.
+COMPACT = "/compact"
+# How long the runtime is given to say how full its context is, once a reply is over.
+CONTEXT_SECONDS = 10.0
+
 # What a reply that failed is told when the provider would not take the
 # agent's credential: what it is, and where it is put right.
 SIGNED_OUT = (
@@ -274,7 +280,9 @@ class ClaudeAgentBackend(AgentBackend):
         self._clients[request.run_id] = client
         try:
             await client.connect()
-            await client.query(self._compose_prompt(request))
+            await client.query(
+                COMPACT if request.kind == "compact" else self._compose_prompt(request)
+            )
             while True:
                 ask_again = False
                 async for message in client.receive_response():
@@ -309,6 +317,11 @@ class ClaudeAgentBackend(AgentBackend):
                     },
                 )
                 await client.query(ASK_AGAIN)
+            # How full the session's context now is: asked while the runtime
+            # is still there to say, and told with the reply's other figures.
+            context = await _context_of(client)
+            if context:
+                state["usage"] = {**(state["usage"] or {}), "context": context}
         except asyncio.CancelledError:
             await self._safe_interrupt(request.run_id)
             for change in self._tools.drain_changes(request.run_id):
@@ -564,6 +577,12 @@ class ClaudeAgentBackend(AgentBackend):
                     )
             return events
 
+        if kind == "SystemMessage":
+            compacted = _compaction_of(message)
+            if compacted is not None:
+                events.append(AgentEvent(NOTICE, compacted))
+            return events
+
         if kind == "ResultMessage":
             state["usage"] = _usage_of(message, state.get("usage"))
             subtype = str(getattr(message, "subtype", "") or "")
@@ -618,6 +637,66 @@ def _safe_result(content: Any) -> dict[str, Any]:
     except ValueError:
         return {"text": trim_result(content)}
     return trim_result(parsed) if isinstance(parsed, dict) else {"value": trim_result(parsed)}
+
+
+async def _context_of(client: Any) -> dict[str, Any] | None:
+    """How much of the session's context is in use; ``None`` where the runtime does not say."""
+    ask = getattr(client, "get_context_usage", None)
+    if ask is None:
+        return None
+    try:
+        said = await asyncio.wait_for(ask(), CONTEXT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - a figure for the page, not worth a reply
+        log.info("The runtime did not say how full its context is: %s", exc)
+        return None
+    if not isinstance(said, dict):
+        return None
+    tokens, limit = said.get("totalTokens"), said.get("maxTokens")
+    if not isinstance(tokens, int) or not isinstance(limit, int) or limit <= 0:
+        return None
+    context: dict[str, Any] = {"tokens": tokens, "max": limit}
+    # Where the runtime compacts by itself, if it does: the ring is nearly
+    # full there, not at the window's own end.
+    threshold = said.get("autoCompactThreshold")
+    if said.get("isAutoCompactEnabled") and isinstance(threshold, int) and 0 < threshold <= limit:
+        context["compacts_at"] = threshold
+    return context
+
+
+def _compaction_of(message: Any) -> dict[str, Any] | None:
+    """The runtime saying it has put the session into fewer words; ``None`` for anything else."""
+    data = getattr(message, "data", None)
+    data = data if isinstance(data, dict) else {}
+    if (getattr(message, "subtype", None) or data.get("subtype")) != "compact_boundary":
+        return None
+    told = data.get("compact_metadata")
+    told = told if isinstance(told, dict) else {}
+    before, after = told.get("pre_tokens"), told.get("post_tokens")
+    asked = told.get("trigger") == "manual"
+    # What was held, and the summary it is now: not what the context holds in
+    # all, which the ring says, and which still has what the agent always
+    # carries — its instructions and its tools.
+    sizes = (
+        f": about {_thousands(before)} tokens of it are now a summary of {_thousands(after)}"
+        if isinstance(before, int) and isinstance(after, int)
+        else ""
+    )
+    return {
+        "kind": "compacted",
+        "message": (
+            f"The conversation was compacted{sizes}. What was said here is untouched, "
+            "and the papers and notes are read again as they are needed."
+            if asked
+            else f"The conversation had grown long, so the agent compacted it{sizes}, and carried on."
+        ),
+        "trigger": "manual" if asked else "auto",
+        "before": before if isinstance(before, int) else None,
+        "after": after if isinstance(after, int) else None,
+    }
+
+
+def _thousands(tokens: int) -> str:
+    return f"{tokens / 1000:.0f}k" if tokens >= 10_000 else f"{tokens / 1000:.1f}k" if tokens >= 1000 else str(tokens)
 
 
 def _usage_of(message: Any, earlier: dict[str, Any] | None = None) -> dict[str, Any]:

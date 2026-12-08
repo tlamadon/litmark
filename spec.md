@@ -237,11 +237,20 @@ Prefer searching and reading relevant pages over placing the entire corpus in ea
 - Report tool/provider failures honestly; never replace a failed live run with simulated output.
 - Keep read-only questions read-only. A request to create or edit a note authorizes that edit; do not require confirmation for every ordinary operation.
 
+### Context size and compaction
+
+*(Added after v0.1.)* A conversation's backend session has a context of limited size, which a long conversation fills, and which is paid for again with every reply.
+
+- **Each reply says how full it is.** When a run ends the adapter asks the runtime for its context usage and reports it with the run's other figures (`usage.context`: tokens in use, the most it holds, and — where the runtime compacts by itself — the point at which it does). It is stored with the run, so a conversation read back knows it. A runtime that cannot say costs the reply nothing.
+- **A ring beside the message box** shows the latest figure a conversation has: an arc of the fraction in use, of the point where it would be compacted unasked or else of the window, with the figures in its label and a change of colour past 60% and 85%. Colour is never the only carrier: the arc and the label say the same. No figure, no ring.
+- **Compaction on request.** `POST /api/conversations/{id}/compact` queues a run of kind `compact` in that conversation — in its own turn, ahead of background work, stoppable, on the record like any run — which sends the runtime its own compaction command in the conversation's session and nothing else. It is refused where there is no session to compact, and for background work. What the runtime reports of it (how much was held, how long the summary is) is shown in the turn; the same notice is shown when the runtime compacts by itself. Nothing kept in the project changes: the transcript is the project's, and it is the backend's memory of it that is shortened.
+- The interface does not compact on the press of the ring itself: the press says the figures and what compacting is, and offers the button.
+
 ### Adapter and tools
 
 Implement one live adapter first. The proposed default is the Claude Agent SDK for Python, behind a small provider-neutral interface. Its exact supported authentication and runtime requirements must be validated during the first integration milestone. A second backend is an extension, not a v0.1 requirement. The SDK provides a Python integration surface and session resumption; see its [official reference](https://code.claude.com/docs/en/agent-sdk/python).
 
-The adapter exposes `start_run`, `cancel_run`, session recovery, and an asynchronous event stream. Normalize events into `text_delta`, `tool_started`, `tool_finished`, `file_proposed`, `file_changed`, `notice`, `error`, and `done`. Give events durable sequence IDs so reconnecting clients can replay without duplicating messages or edits.
+The adapter exposes `start_run`, `cancel_run`, session recovery, and an asynchronous event stream. Normalize events into `text_delta`, `tool_started`, `tool_finished`, `file_proposed`, `file_changed`, `notice`, `error`, and `done`. The adapter also takes a run of kind `compact`, which asks nothing and has the backend shorten what the session holds (see *Context size and compaction* above). Give events durable sequence IDs so reconnecting clients can replay without duplicating messages or edits.
 
 The durable events of a run are also how an earlier conversation is drawn again: the browser folds the events it reads back with the same function that folds them live, so a reload shows what each turn did, not only what it said. The one exception to durability is the partial text of a reply as it streams. Those fragments are broadcast but not stored — the finished block replaces them — and each carries its offset in the block, so a browser that missed some shows nothing of that block until it arrives whole rather than text with a hole in it. A block the run never finished is stored as it stood, marked unfinished.
 

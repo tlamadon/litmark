@@ -13,6 +13,8 @@ import type { AgentLeave, AgentStatus, DocumentRecord, MessageContext } from '..
 import { openFirst } from '../papers'
 import { MicButton, stopDictation } from '../speech'
 import { AgentMenu, type AgentChoice } from './AgentMenu'
+import { ContextRing } from './ContextRing'
+import type { ContextSize } from './contextSize'
 import { shorten, type Names } from './describe'
 
 export interface ComposerProps {
@@ -36,6 +38,12 @@ export interface ComposerProps {
   /** Whether the agent may look at the web, or download from it, and the way to say so. */
   leave: AgentLeave
   onLeave: (change: Partial<AgentLeave>) => void
+  /**
+   * How full the agent's context is in this conversation, and the way to
+   * compact it; null while no reply has said.
+   */
+  contextSize?: ContextSize | null
+  onCompact?: () => Promise<void>
   /** The model and effort this session is answered with, and the way to change them. */
   choice: AgentChoice
   onChoice: (choice: AgentChoice) => void
@@ -255,6 +263,10 @@ export function Composer(props: ComposerProps) {
             ? 'Working — a new message waits its turn'
             : 'Enter to send · Shift-Enter for a new line'}
         </span>
+        {/* How full the agent's context is: a ring, and a press on it to compact. */}
+        {props.contextSize && props.onCompact && (
+          <ContextRing size={props.contextSize} busy={props.busy} onCompact={props.onCompact} />
+        )}
         {/* Who answers, and what it may do, under one button. */}
         <AgentMenu
           agent={props.agent}

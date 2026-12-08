@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
+from ..events import NOTICE
 from .base import (
     DONE,
     FILE_CHANGED,
@@ -33,6 +34,13 @@ Step = tuple[Any, ...]
 WRITE_SUMMARY_STEP = "__write_summary_with_citation"
 
 
+# The stand-in's account of a context: its size, what a reply adds to it, and
+# what is left of it compacted. Made up, and steady, so a page can be tried on it.
+FAKE_CONTEXT = 200_000
+FAKE_REPLY = 18_000
+FAKE_COMPACTED = 4_000
+
+
 class FakeBackend(AgentBackend):
     name = "fake"
     models = ("opus", "sonnet", "haiku")
@@ -51,6 +59,8 @@ class FakeBackend(AgentBackend):
         self.delay = 0.0
         # Between the fragments of a text step, to watch a reply stream.
         self.chunk_delay = 0.0
+        # How many tokens each conversation's session is said to hold.
+        self.context: dict[str, int] = {}
 
     def _default_summary_steps(self, request: RunRequest) -> list[Step]:
         document_id = request.context.document_ids[0] if request.context.document_ids else None
@@ -98,9 +108,41 @@ class FakeBackend(AgentBackend):
     def supports_resume(self) -> bool:
         return True
 
+    def _context(self, request: RunRequest) -> dict[str, int]:
+        """How full the stand-in says a conversation's context is: fuller with each reply."""
+        return {"tokens": self.context.get(request.conversation_id, 0), "max": FAKE_CONTEXT}
+
     async def start_run(self, request: RunRequest) -> AsyncIterator[AgentEvent]:
         self._cancelled.discard(request.run_id)
         self.requests.append(request)
+        session = f"fake-{request.conversation_id}"
+        if request.kind == "compact":
+            # As the live backend does it: what the session holds is put into
+            # fewer words, and how many is said.
+            before = self.context.get(request.conversation_id, 0)
+            after = min(before, FAKE_COMPACTED)
+            self.context[request.conversation_id] = after
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            yield AgentEvent(
+                NOTICE,
+                {
+                    "kind": "compacted",
+                    "message": f"The conversation was compacted from {before} tokens to {after}.",
+                    "trigger": "manual",
+                    "before": before,
+                    "after": after,
+                },
+            )
+            yield AgentEvent(
+                DONE,
+                {
+                    "terminal_reason": "endTurn",
+                    "backend_session_id": session,
+                    "usage": {"context": self._context(request)},
+                },
+            )
+            return
         script = self.script
         if request.kind == "summary" and self.summary_script is None:
             script = self._default_summary_steps(request)
@@ -151,10 +193,13 @@ class FakeBackend(AgentBackend):
                 )
                 for change in self._tools.drain_changes(request.run_id):
                     yield AgentEvent(FILE_CHANGED, change)
-        yield AgentEvent(
-            DONE,
-            {"terminal_reason": "endTurn", "backend_session_id": f"fake-{request.conversation_id}"},
-        )
+        done: dict[str, Any] = {"terminal_reason": "endTurn", "backend_session_id": session}
+        if request.kind == "chat":
+            self.context[request.conversation_id] = (
+                self.context.get(request.conversation_id, FAKE_COMPACTED) + FAKE_REPLY
+            )
+            done["usage"] = {"context": self._context(request)}
+        yield AgentEvent(DONE, done)
 
     def _summary_arguments(
         self, document_id: str, reference_id: str | None

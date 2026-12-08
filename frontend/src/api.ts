@@ -457,6 +457,11 @@ export interface RunUsage {
   cost_usd?: number
   /** What the agent's session has cost so far, this turn included. */
   session_cost_usd?: number
+  /**
+   * How full the agent's context was as this turn ended: the tokens in it, the
+   * most it holds, and where the agent compacts by itself, if it does.
+   */
+  context?: { tokens: number; max: number; compacts_at?: number } | null
 }
 
 /** One run as the server kept it: what was asked, and every durable event. */
@@ -865,6 +870,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ model, effort }),
     }),
+  /** Have the agent put what it holds of a conversation into fewer words. */
+  compact: (id: string) =>
+    request<{ run_id: string; conversation_id: string; status: string }>(
+      `/conversations/${encodeURIComponent(id)}/compact`,
+      { method: 'POST' },
+    ),
   /** Where the agent's sign-in stands, asked of its runtime now. */
   account: () => request<AgentAccount>('/agent/account'),
   /** Begin a sign-in: the address of the provider's page to sign in at. */

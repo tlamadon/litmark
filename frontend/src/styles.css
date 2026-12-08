@@ -3430,6 +3430,104 @@ button.tag:hover {
   flex: none;
 }
 
+/* How full the agent's context is: a small ring, filled as it fills. A press
+   on it says the figures and offers to compact. */
+.context-wrap {
+  flex: none;
+  display: inline-flex;
+}
+
+.composer-actions .context-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+
+.composer-actions .context-ring:hover,
+.composer-actions .context-ring.on {
+  border-color: var(--rule);
+  background: var(--bg);
+}
+
+.context-ring circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.context-ring .context-track {
+  stroke: var(--rule);
+}
+
+.context-ring .context-used {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.4s ease;
+}
+
+/* Getting full, and nearly full: said by the ring's colour as well as its arc. */
+.composer-actions .context-ring.warn {
+  color: var(--warn);
+}
+
+.composer-actions .context-ring.full {
+  color: var(--danger);
+}
+
+/* Opens upward from the start of the row, as the menu beside it does. */
+.context-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  width: 19rem;
+  max-width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(20, 16, 10, 0.18);
+  padding: 0.5rem 0.7rem 0.6rem;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.context-menu .menu-kicker {
+  padding: 0 0 0.2rem;
+}
+
+.context-menu p {
+  margin: 0 0 0.4rem;
+}
+
+.context-menu .context-says {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-menu .context-about {
+  color: var(--muted-strong);
+}
+
+.context-menu .context-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.5rem 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-ring .context-used {
+    transition: none;
+  }
+}
+
 .composer-actions .agent-button {
   display: inline-flex;
   align-items: center;

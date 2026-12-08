@@ -463,6 +463,8 @@ test('the built application bundle runs and renders without throwing', async (t)
   const header = root.querySelector('.conv-button')?.textContent ?? ''
   assert.ok(header.includes('What does the paper assume?'), `conversation not named: ${header}`)
 
+  // No reply here said how full the agent's context is, so there is no ring to say it.
+  assert.equal(root.querySelector('.composer [data-setting="context"]'), null)
   // The composer says what answers in this session, and its menu changes it.
   const agentButton = root.querySelector('[data-setting="agent"]')
   assert.ok(agentButton, 'no model and effort button')
@@ -1535,6 +1537,70 @@ test('a summary on its way says where it stands, and leads to the agent writing 
   click(notice().querySelector('[data-action="write-summary-here"]'))
   await settle(100)
   assert.ok(window.requests.includes('POST /api/documents/doc-001/summarize'))
+  assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
+})
+
+test('the ring beside the message box says how full the context is, and a press on it compacts', async (t) => {
+  const routes = new Map(ROUTES)
+  // The reply on record ended with the agent's context three quarters full.
+  const said = { ...TURN, usage: { ...TURN.usage, context: { tokens: 150_000, max: 200_000 } } }
+  routes.set('/api/conversations/conv-1', { ...ROUTES.get('/api/conversations/conv-1'), turns: [said] })
+  routes.set('/api/conversations/conv-1/compact', { run_id: 'run-2', conversation_id: 'conv-1', status: 'queued' })
+  const dom = buildDom({ routes })
+  const { window } = dom
+  t.after(() => window.close())
+  const errors = []
+  window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+  window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  await settle(300)
+  const root = window.document.getElementById('app')
+  const ring = () => root.querySelector('.composer [data-setting="context"]')
+  const told = (seq, type, more = {}) =>
+    window.sources.at(-1).emit({ seq, type, conversation_id: 'conv-1', run_id: 'run-2', ...more })
+
+  // ---- a ring, filled as the context is, and saying so by more than its arc.
+  assert.ok(ring(), 'no ring for a conversation whose reply said how full its context is')
+  assert.equal(ring().dataset.tone, 'warn')
+  assert.match(ring().getAttribute('aria-label'), /150k of 200k tokens · 75%/)
+  const arc = () => ring().querySelector('.context-used').getAttribute('stroke-dasharray').split(' ').map(Number)
+  assert.ok(Math.abs(arc()[0] / arc()[1] - 0.75) < 0.01, `the arc is not three quarters: ${arc()}`)
+  assert.equal(root.querySelector('.context-menu'), null)
+
+  // ---- pressed, it says the figures and what compacting is; nothing is done by the press itself.
+  click(ring())
+  await settle(50)
+  const menu = root.querySelector('.context-menu')
+  assert.equal(menu.querySelector('.context-says').textContent, '150k of 200k tokens · 75%')
+  assert.match(menu.textContent, /the conversation here stays as it is/)
+  assert.ok(!window.requests.includes('POST /api/conversations/conv-1/compact'), 'compacted on the press')
+  const compact = menu.querySelector('[data-action="compact"]')
+  assert.equal(compact.textContent, 'Compact now')
+  click(compact)
+  await settle(100)
+  assert.ok(window.requests.includes('POST /api/conversations/conv-1/compact'))
+  assert.equal(root.querySelector('.context-menu'), null, 'the menu stayed open once it was asked for')
+
+  // ---- it is a turn of the conversation like any other: named, and saying what came of it.
+  told(40, 'run_queued', { kind: 'compact', label: 'Compacting the conversation', started_at: '2026-01-01T00:01:00Z' })
+  told(41, 'run_started', { kind: 'compact', label: 'Compacting the conversation' })
+  await settle(100)
+  const turn = () => [...root.querySelectorAll('.chat .turn')].at(-1)
+  assert.equal(turn().querySelector('.turn-prompt').textContent, 'Compacting the conversation')
+  // While it is at it the ring still says what the last reply said.
+  assert.match(ring().getAttribute('aria-label'), /150k of 200k/)
+  told(42, 'notice', { kind: 'compacted', trigger: 'manual', before: 150_000, after: 6_100, message: 'The conversation was compacted from about 150k tokens to 6.1k: what was said is kept as a summary.' })
+  told(43, 'done', { terminal_reason: 'endTurn', status: 'succeeded', usage: { context: { tokens: 6_100, max: 200_000 } } })
+  await settle(200)
+  assert.match(turn().textContent, /compacted from about 150k tokens to 6\.1k/)
+  // ---- and the ring is as full as the compacting left it.
+  assert.match(ring().getAttribute('aria-label'), /6\.1k of 200k tokens · 3%/)
+  assert.equal(ring().dataset.tone, 'ok')
+  assert.ok(arc()[0] / arc()[1] < 0.05)
+  // The turn before it is still there: what was said is untouched.
+  assert.equal(root.querySelectorAll('.chat .turn').length, 2)
   assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 

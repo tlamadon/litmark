@@ -332,6 +332,28 @@ did is still there after a reload.
 Summaries of imported papers run as background work in a conversation of their
 own, listed at the bottom of the menu, and never in the middle of yours.
 
+### How full the context is, and compacting
+
+The agent holds what was said in a conversation, and what it read to answer,
+in a context of limited size; a long conversation fills it, and every reply
+costs more to ask for as it grows. A small **ring** beside the message box
+shows how full it is — an arc that grows with it, turning amber and then red
+as it nears full — once a reply has said. Its tooltip gives the figures
+(*48k of 967k tokens · 5%*).
+
+A press on the ring says the same, and offers **Compact now**: the agent puts
+what it holds into a summary, there and then. Replies after that have more
+room and cost less. Nothing you see changes — the conversation here stays as
+it is — and the papers and notes are read again as they are needed, so nothing
+it cites is lost. It is a turn of the conversation like any other: it waits
+behind a reply under way, can be stopped, and says what came of it. What the
+agent always carries, its instructions and its tools, is not shortened, so the
+ring does not empty.
+
+Where the agent compacts by itself when the context fills — the Claude runtime
+does — the ring is full at that point, and the conversation says so when it
+happens.
+
 ### Saying it instead
 
 Beside **Send**, and beside **Ask** in the box that opens by a selected

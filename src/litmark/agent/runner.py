@@ -60,6 +60,8 @@ FINISHED = (SUCCEEDED, FAILED, CANCELLED, INTERRUPTED)
 
 CHAT = "chat"
 SYSTEM = "system"
+# A run that asks nothing new: the conversation's session is put into fewer words.
+COMPACT = "compact"
 SYSTEM_TITLE = "Background work"
 UNTITLED = "New conversation"
 # Titles a conversation is created with before anything has been asked in it.
@@ -515,8 +517,34 @@ class AgentRunner:
         return {"run_id": run_id, "conversation_id": conversation_id, "status": QUEUED_STATUS}
 
     def _enqueue(self, run_id: str, kind: str) -> None:
-        (self._user_queue if kind == "chat" else self._summary_queue).append(run_id)
+        # What the reader asked for — a question, a conversation compacted —
+        # goes ahead of work the application gave itself.
+        asked = kind in ("chat", COMPACT)
+        (self._user_queue if asked else self._summary_queue).append(run_id)
         self._wake.set()
+
+    def compact(self, conversation_id: str) -> dict[str, Any]:
+        """Have the backend put what a conversation's session holds into fewer words.
+
+        A run like any other, in the conversation's own turn: it waits behind
+        a reply under way, can be stopped, and is on the record. What was
+        said here is untouched — it is the agent's memory of it that is
+        shortened, so the next reply has room, and costs less to ask for.
+        """
+        row = self._require(conversation_id)
+        if row["kind"] != CHAT:
+            raise InvalidInput("Background work has no conversation to compact.")
+        if not self._backend.supports_resume() or not row["backend_session_id"]:
+            raise InvalidInput(
+                "There is nothing to compact yet: the agent has no session of this "
+                "conversation to shorten."
+            )
+        return self.submit(
+            conversation_id=conversation_id,
+            prompt="/compact",
+            kind=COMPACT,
+            label="Compacting the conversation",
+        )
 
     def _title_from_first_message(self, conversation_id: str, prompt: str) -> None:
         """A conversation is named for the first thing asked in it."""
@@ -892,7 +920,9 @@ class AgentRunner:
         store. When resuming fails before anything has happened, the run starts
         a new session, tells it what was said before, and says so in the reply.
         """
-        if not request.backend_session_id:
+        # A session that is gone cannot be compacted, and there is nothing to
+        # carry on from the transcript for: what the backend says is said.
+        if not request.backend_session_id or request.kind == COMPACT:
             async for event in self._backend.start_run(request):
                 yield event
             return
