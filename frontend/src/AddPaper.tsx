@@ -91,23 +91,36 @@ export function AddPaper() {
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'asking' })
   const [dragHint, setDragHint] = useState(false)
   const input = useRef<HTMLInputElement | null>(null)
-  // Where the paper can be opened, once it is in: null until the project has
-  // said what workspaces there are (and if it does not, the way in is plain).
-  const [places, setPlaces] = useState<OfferedWorkspace[] | null>(null)
-  const addedId = outcome.kind === 'added' ? outcome.document.document_id : null
-  useEffect(() => {
-    if (!addedId) return
-    let gone = false
+  // What workspaces the project has, to offer the paper in once it is in:
+  // `undefined` until it has said, `null` if it could not (and the way in is
+  // then plain). Asked as the fetch begins, not after it: on a large library
+  // the answer takes a while, and the fetch is a while to have it in.
+  const [project, setProject] = useState<ProjectState | null | undefined>(undefined)
+  const asked = useRef(false)
+  const gone = useRef(false)
+  useEffect(
+    () => () => {
+      gone.current = true
+    },
+    [],
+  )
+  const askForWorkspaces = (): void => {
+    if (asked.current) return
+    asked.current = true
     api.state().then(
       (state) => {
-        if (!gone) setPlaces(workspacesToOpenIn(state, addedId))
+        if (!gone.current) setProject(state)
       },
-      () => undefined,
+      () => {
+        if (!gone.current) setProject(null)
+      },
     )
-    return () => {
-      gone = true
-    }
-  }, [addedId])
+  }
+  const addedId = outcome.kind === 'added' ? outcome.document.document_id : null
+  const places = useMemo<OfferedWorkspace[] | null | undefined>(
+    () => (project && addedId ? workspacesToOpenIn(project, addedId) : project === null ? null : undefined),
+    [project, addedId],
+  )
   const host = hostOf(address.trim())
   const busy = outcome.kind === 'fetching'
 
@@ -115,6 +128,7 @@ export function AddPaper() {
     const url = address.trim()
     if (!url || busy) return
     setOutcome({ kind: 'fetching' })
+    askForWorkspaces()
     try {
       const added = await api.addFromWeb(url)
       setOutcome({ kind: 'added', document: added.document, duplicate: added.duplicate })
@@ -145,7 +159,22 @@ export function AddPaper() {
                 ? 'This paper is already in the library.'
                 : 'Added to the library. Its text is being read, and a summary follows where an agent is set up.'}
             </p>
-            {places === null ? (
+            {places === undefined ? (
+              // The project has not said yet what workspaces there are: said
+              // so, with something that moves, so that it is waited for.
+              <>
+                <p class="add-open-head">Open it in</p>
+                <p class="add-waiting muted" role="status">
+                  <span class="add-spinner" aria-hidden="true" />
+                  Looking for your workspaces…
+                </p>
+                <p class="add-actions">
+                  <button type="button" class="ghost" onClick={() => window.close()}>
+                    Close this tab
+                  </button>
+                </p>
+              </>
+            ) : places === null ? (
               <p class="add-actions">
                 <a class="primary" href="/">
                   Open Litmark
@@ -232,6 +261,7 @@ export function AddPaper() {
             )}
             <p class="add-actions">
               <button type="submit" class="primary" disabled={busy || !address.trim()}>
+                {busy && <span class="add-spinner" aria-hidden="true" />}
                 {busy ? 'Fetching…' : host ? `Fetch from ${host} and add` : 'Fetch and add'}
               </button>
               <a class="ghost" href="/">

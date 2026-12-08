@@ -1423,7 +1423,39 @@ test('a paper added from its page is opened from there, in a workspace or a new 
     ['ws-1', 'What does the paper assume?', '/w/ws-1?open=doc-002', 'ghost'],
     ['new', 'A new workspace', '/?open=doc-002', 'ghost'],
   ])
+  assert.equal(page.querySelector('.add-waiting'), null, 'the list is there, and is still said to be looked for')
   assert.deepEqual(addErrors, [], `runtime errors: ${addErrors.map((e) => e?.stack ?? e).join('\n')}`)
+
+  // ---- a project that is a while saying what workspaces it has: the page says
+  // it is looking, with something that moves, and does not pass for one with nowhere to go.
+  const slow = buildDom({ routes: routesFor(), at: '/add?url=https%3A%2F%2Fexample.org%2Fop.pdf' })
+  t.after(() => slow.window.close())
+  const answer = slow.window.fetch
+  let tell
+  const told = new Promise((resolve) => (tell = resolve))
+  slow.window.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url
+    if (url.split('?')[0].endsWith('/api/state')) await told
+    return answer(input, init)
+  }
+  const slowErrors = run(slow)
+  await settle(100)
+  const waiting = slow.window.document.getElementById('app')
+  waiting.querySelector('.add-card form').dispatchEvent(new slow.window.Event('submit', { bubbles: true, cancelable: true }))
+  await settle(250)
+  assert.equal(waiting.querySelector('.add-paper-title').textContent, 'Olley & Pakes (1996)')
+  assert.match(waiting.querySelector('.add-waiting[role="status"]')?.textContent ?? '', /Looking for your workspaces/)
+  assert.ok(waiting.querySelector('.add-waiting .add-spinner'), 'nothing moves while the list is waited for')
+  assert.equal(waiting.querySelector('.add-open'), null)
+  assert.equal(waiting.querySelector('.add-done a[href="/"]'), null, 'the plain way in is offered while the list is on its way')
+  tell()
+  await settle(250)
+  assert.equal(waiting.querySelector('.add-waiting'), null)
+  assert.deepEqual(
+    [...waiting.querySelectorAll('.add-open a')].map((link) => link.dataset.workspace),
+    ['ws-2', 'ws-1', 'new'],
+  )
+  assert.deepEqual(slowErrors, [], `runtime errors: ${slowErrors.map((e) => e?.stack ?? e).join('\n')}`)
 
   // ---- gone to a workspace that way, the paper is opened in it; and the
   // address is the workspace's alone, so that a reload opens nothing again.

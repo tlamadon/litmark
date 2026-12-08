@@ -6688,6 +6688,44 @@ button.badge:hover {
   font-weight: 550;
 }
 
+/* Something is being waited for — the paper, or the list of workspaces: a
+   small ring that turns, in the colour of the text it is beside. */
+.add-spinner {
+  flex: none;
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.12em;
+  animation: add-turning 0.8s linear infinite;
+}
+
+@keyframes add-turning {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Asked not to be shown motion, it says the same by fading in and out, slowly. */
+@media (prefers-reduced-motion: reduce) {
+  .add-spinner {
+    animation: summary-working 1.4s ease-in-out infinite;
+  }
+}
+
+.add-waiting {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.8rem;
+}
+
+.add-actions .primary .add-spinner {
+  margin-right: 0.45em;
+}
+
 .add-open {
   list-style: none;
   margin: 0 0 0.8rem;
