@@ -73,9 +73,33 @@ export function noteMarkdown(): Extension {
   return markdown({ base: markdownLanguage, codeLanguages: [], extensions: [bracketsInLabels] })
 }
 
-/** A label as read: line breaks are spaces, and `\[` is the bracket it stands for. */
-function labelText(written: string): string {
-  return written.replace(/\s*\n\s*/g, ' ').replace(/\\([!-/:-@[-`{-~])/g, '$1')
+/** A label on one line: a quotation copied as the paper sets it breaks where the paper does. */
+function labelLine(written: string): string {
+  return written.replace(/\s*\n\s*/g, ' ')
+}
+
+/** The prose of a label as read: `\[` is the bracket it stands for. */
+function unescaped(prose: string): string {
+  return prose.replace(/\\([!-/:-@[-`{-~])/g, '$1')
+}
+
+/**
+ * Draw a label into the link that stands for it: its prose as text, and the
+ * math written in it as math.
+ *
+ * The link replaces everything from `[` to `)`, so nothing else gets to draw
+ * what is inside it. The math is found in the label as written, before any
+ * backslash is read as an escape: `\,` and `\{` are TeX there, not Markdown.
+ */
+function drawLabel(host: HTMLElement, written: string): void {
+  let at = 0
+  for (const math of findMath(written)) {
+    host.append(unescaped(written.slice(at, math.from)))
+    // A link runs with the line it is in: an equation in one is set inline.
+    host.append(mathElement(math.tex, false))
+    at = math.to
+  }
+  host.append(unescaped(written.slice(at)))
 }
 
 /** Toggles the Source-mode view, which shows the complete Markdown text. */
@@ -324,7 +348,9 @@ class LinkWidget extends WidgetType {
         : isNote
           ? `cm-note-link${missing}${this.code ? ' cm-inline-code' : ''}`
           : 'cm-link'
-    anchor.textContent = this.label
+    // A note's name in backticks is code, and is read as it stands.
+    if (this.code) anchor.textContent = this.label
+    else drawLabel(anchor, this.label)
     anchor.title = isSource
       ? this.reading
         ? `${this.href} — open the cited page`
@@ -402,25 +428,31 @@ class MathWidget extends WidgetType {
   }
 
   toDOM(): HTMLElement {
-    const host = document.createElement('span')
-    host.className = this.display ? 'cm-math cm-math-display' : 'cm-math'
+    const host = mathElement(this.tex, this.display)
     if (this.skip.above) host.classList.add('cm-math-skip-above')
     if (this.skip.below) host.classList.add('cm-math-skip-below')
-    try {
-      // `throwOnError: false` renders invalid math as flagged output rather
-      // than throwing, and the source is still revealed when the cursor enters.
-      host.innerHTML = katex.renderToString(this.tex, {
-        displayMode: this.display,
-        throwOnError: false,
-        errorColor: 'var(--danger)',
-        output: 'html',
-      })
-    } catch {
-      host.classList.add('cm-math-error')
-      host.textContent = this.display ? `$$${this.tex}$$` : `$${this.tex}$`
-    }
     return host
   }
+}
+
+/** TeX, set: wherever math is drawn, in the text or in the label of a link. */
+function mathElement(tex: string, display: boolean): HTMLElement {
+  const host = document.createElement('span')
+  host.className = display ? 'cm-math cm-math-display' : 'cm-math'
+  try {
+    // `throwOnError: false` renders invalid math as flagged output rather
+    // than throwing, and the source is still revealed when the cursor enters.
+    host.innerHTML = katex.renderToString(tex, {
+      displayMode: display,
+      throwOnError: false,
+      errorColor: 'var(--danger)',
+      output: 'html',
+    })
+  } catch {
+    host.classList.add('cm-math-error')
+    host.textContent = display ? `$$${tex}$$` : `$${tex}$`
+  }
+  return host
 }
 
 /**
@@ -703,6 +735,8 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions): Deco
     !reading && touchesSelection(selection, from, to)
   const ranges: Range<Decoration>[] = []
   const codeRanges: [number, number][] = []
+  // Links drawn as their label, which draws the math in it itself.
+  const linkRanges: [number, number][] = []
   const papers = state.field(knownPapers, false) ?? []
   const notes = state.field(knownNotes, false) ?? []
   const doc = state.doc
@@ -849,7 +883,7 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions): Deco
         const labelTo = marks[1]!.from
         // A label broken over lines — a quotation copied as the paper sets it —
         // reads as one run of text, as it would in rendered Markdown.
-        const label = labelText(doc.sliceString(labelFrom, labelTo))
+        const label = labelLine(doc.sliceString(labelFrom, labelTo))
         const href = doc.sliceString(url.from, url.to)
         if (!label.trim()) return
         const named = href.startsWith(PAPER_SCHEME)
@@ -864,6 +898,7 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions): Deco
             widget: new LinkWidget(label, href, from, options, tone, revealed, reading, named),
           }).range(from, to),
         )
+        linkRanges.push([from, to])
         return
       }
     },
@@ -872,8 +907,9 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions): Deco
   // ---- math, after code ranges are known
   const text = doc.toString()
   for (const math of findMath(text)) {
-    const insideCode = codeRanges.some(([from, to]) => math.from >= from && math.to <= to)
-    if (insideCode) continue
+    const within = (spans: [number, number][]): boolean =>
+      spans.some(([from, to]) => math.from >= from && math.to <= to)
+    if (within(codeRanges) || within(linkRanges)) continue
     if (!math.display) {
       if (touched(math.from, math.to)) continue
       ranges.push(

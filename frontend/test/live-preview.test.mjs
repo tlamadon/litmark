@@ -226,6 +226,28 @@ test('a number set as math is drawn as math, and money stays money', () => {
   })
 })
 
+test('math written in what a citation says is drawn as math, and its backslashes are TeX', () => {
+  const doc = [
+    '**Theorem 2.** [Profit equals what the seller would earn if all buyers had the lowest value,',
+    '$\\Pi(0,\\mu_0) = W^{FB}(\\underline v)$, p. 21](source:ref-021). And [the set $\\{v : v \\ge 0\\}$,',
+    'which cost $5 and then $7, of E\\[v\\]](source:ref-022) beside $x$.',
+  ].join('\n')
+  reading(doc, (view) => {
+    const [first, second] = view.contentDOM.querySelectorAll('.cm-source-link')
+    assert.equal(first.querySelectorAll('.cm-math .katex').length, 1)
+    assert.doesNotMatch(first.textContent, /\$|\\Pi|underline/)
+    assert.match(first.textContent, /^Profit equals .* lowest value, .*, p\. 21$/)
+    // `\{` is a brace to TeX, and `\[` in the prose beside it is a bracket.
+    assert.equal(second.querySelectorAll('.cm-math .katex').length, 1)
+    assert.equal(second.querySelectorAll('.katex-error').length, 0)
+    assert.match(second.querySelector('.katex').textContent, /\{.*\}/)
+    assert.match(second.textContent, /which cost \$5 and then \$7, of E\[v\]$/)
+    // Each formula once: the link draws its own, the text the one beside it.
+    assert.equal(view.contentDOM.querySelectorAll('.cm-math').length, 3)
+    assert.equal(view.state.doc.toString(), doc)
+  })
+})
+
 test('whatever a note holds, wherever it holds it, the editor draws it and keeps the text', () => {
   // What agents and people actually write, each piece put where Markdown lets
   // it be put, and each next to every other. None of it may blank the note.
