@@ -54,6 +54,15 @@ CHUNK = 64 * 1024
 USER_AGENT = f"litmark/{__version__}"
 
 _ARXIV_ABS = re.compile(r"^/abs/(?P<id>[^?#]+?)(?:\.pdf)?/?$")
+# A file on Google Drive as its link is shared: the page that shows it, with
+# `/u/<n>` in it for whoever has several accounts open.
+_DRIVE_FILE = re.compile(r"^(?:/u/\d+)?/file(?:/u/\d+)?/d/(?P<id>[\w-]+)(?:/[^/]*)?/?$")
+_DRIVE_ID = re.compile(r"^[\w-]+$")
+_DRIVE_HOSTS = ("drive.google.com", "docs.google.com")
+# Where Drive hands over the file itself. `confirm` is its own way past the
+# page that says a large file was not scanned for viruses.
+_DRIVE_DOWNLOAD_HOST = "drive.usercontent.google.com"
+_DRIVE_DOWNLOAD = f"https://{_DRIVE_DOWNLOAD_HOST}/download?id={{id}}&export=download&confirm=t"
 
 
 def mode_of(settings: dict[str, Any]) -> str:
@@ -77,14 +86,35 @@ def check_url(url: str) -> urllib.parse.SplitResult:
     return parts
 
 
+def _drive_file(parts: urllib.parse.SplitResult) -> str | None:
+    """The ID of the file a Google Drive link is to; ``None`` for any other address."""
+    if (parts.hostname or "").lower() not in _DRIVE_HOSTS:
+        return None
+    match = _DRIVE_FILE.match(parts.path)
+    if match:
+        return match.group("id")
+    # The older ways of writing the same link: `/open?id=…` and `/uc?id=…`.
+    if parts.path.rstrip("/") in ("/open", "/uc"):
+        given = urllib.parse.parse_qs(parts.query).get("id", [""])[0]
+        return given if _DRIVE_ID.match(given) else None
+    return None
+
+
 def normalize(url: str) -> str:
-    """The address to fetch: as given, but an arXiv abstract page becomes its PDF."""
+    """The address to fetch: as given, but a page known to stand for a file becomes the file.
+
+    An arXiv abstract page becomes its PDF, and a link to a file on Google
+    Drive — which is to a page that shows the file — becomes the file.
+    """
     parts = check_url(url)
     host = (parts.hostname or "").lower()
     if host in ("arxiv.org", "www.arxiv.org"):
         match = _ARXIV_ABS.match(parts.path)
         if match:
             return f"https://arxiv.org/pdf/{match.group('id')}"
+    drive = _drive_file(parts)
+    if drive:
+        return _DRIVE_DOWNLOAD.format(id=drive)
     return urllib.parse.urlunsplit(parts)
 
 
@@ -240,6 +270,14 @@ def fetch_pdf(url: str, *, max_bytes: int, timeout: float = FETCH_SECONDS) -> Fe
         timeout=timeout,
     )
     if b"%PDF-" not in got.data[:1024]:
+        if urllib.parse.urlsplit(target).hostname == _DRIVE_DOWNLOAD_HOST:
+            # Drive answers with a page, its own or the one to sign in at, for
+            # a file it will not hand to someone who is not signed in.
+            raise InvalidInput(
+                f"Google Drive did not give the file at {url}: it answered with a page "
+                f"({got.headers.get_content_type()}), not the file. That is what it does "
+                "when a file is not shared with anyone who has the link, or is not a PDF."
+            )
         raise InvalidInput(
             f"What {got.url} returned is not a PDF (it is {got.headers.get_content_type()}). "
             "Give the address of the PDF file itself, not of a page about the paper."

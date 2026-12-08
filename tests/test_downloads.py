@@ -7,6 +7,7 @@ import http.server
 import threading
 import time
 import tomllib
+from email.message import Message
 
 import pytest
 
@@ -169,6 +170,63 @@ def test_the_tool_is_not_offered_to_sessions_elsewhere():
 def test_an_arxiv_abstract_page_becomes_its_pdf():
     assert downloads.normalize("https://arxiv.org/abs/2401.01234v2") == "https://arxiv.org/pdf/2401.01234v2"
     assert downloads.normalize("https://example.org/a.pdf?x=1") == "https://example.org/a.pdf?x=1"
+
+
+DRIVE_FILE = "https://drive.usercontent.google.com/download?id=1_wYk-BM0&export=download&confirm=t"
+
+
+@pytest.mark.parametrize(
+    "shared",
+    [
+        "https://drive.google.com/file/d/1_wYk-BM0/view",
+        "https://drive.google.com/file/d/1_wYk-BM0/view?usp=sharing",
+        "https://drive.google.com/file/d/1_wYk-BM0/preview",
+        "https://drive.google.com/file/d/1_wYk-BM0",
+        "https://drive.google.com/file/u/1/d/1_wYk-BM0/view?usp=drive_link",
+        "https://docs.google.com/file/d/1_wYk-BM0/edit",
+        "https://drive.google.com/open?id=1_wYk-BM0",
+        "https://drive.google.com/uc?id=1_wYk-BM0&export=download",
+    ],
+)
+def test_a_link_to_a_file_on_drive_becomes_the_file(shared):
+    """The link Drive gives out is to a page that shows the file, and is what gets pasted."""
+    assert downloads.normalize(shared) == DRIVE_FILE
+    # And the file's own address is left as it is.
+    assert downloads.normalize(DRIVE_FILE) == DRIVE_FILE
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "https://drive.google.com/drive/folders/1_wYk-BM0",
+        "https://docs.google.com/document/d/1_wYk-BM0/edit",
+        "https://drive.google.com/open?id=../../etc",
+        "https://example.org/file/d/1_wYk-BM0/view",
+    ],
+)
+def test_what_is_not_a_file_on_drive_is_left_alone(other):
+    assert downloads.normalize(other) == other
+
+
+def test_a_file_drive_will_not_hand_over_is_said_to_be_that(monkeypatch):
+    """A file not shared by its link answers with the page to sign in at."""
+
+    def signed_out(target: str, **_: object) -> downloads.Got:
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        return downloads.Got(data=b"<!doctype html>", url="https://accounts.google.com/v3/signin", headers=headers)
+
+    monkeypatch.setattr(downloads, "fetch", signed_out)
+    shared = "https://drive.google.com/file/d/1_wYk-BM0/view"
+    with pytest.raises(InvalidInput, match="not shared with anyone who has the link") as said:
+        downloads.fetch_pdf(shared, max_bytes=1024)
+    assert shared in str(said.value)
+    # Asked for by the address it becomes, as the agent's download is, it says the same.
+    with pytest.raises(InvalidInput, match="not shared with anyone who has the link"):
+        downloads.fetch_pdf(DRIVE_FILE, max_bytes=1024)
+    # Any other page is still what it was: a page about a paper.
+    with pytest.raises(InvalidInput, match="not of a page about the paper"):
+        downloads.fetch_pdf("https://example.org/paper", max_bytes=1024)
 
 
 @pytest.mark.parametrize(
