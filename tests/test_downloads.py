@@ -208,7 +208,46 @@ def test_what_is_not_a_file_on_drive_is_left_alone(other):
     assert downloads.normalize(other) == other
 
 
-def test_a_file_drive_will_not_hand_over_is_said_to_be_that(monkeypatch):
+@pytest.mark.parametrize(
+    ("shared", "file"),
+    [
+        (
+            "https://www.dropbox.com/scl/fi/obdku0kq/paper.pdf?rlkey=0zmy8eq9&st=6kedpwv6&dl=0",
+            "https://www.dropbox.com/scl/fi/obdku0kq/paper.pdf?rlkey=0zmy8eq9&st=6kedpwv6&dl=1",
+        ),
+        # The older form, which has no key; and a name with a space in it.
+        (
+            "https://www.dropbox.com/s/1zjk2f3c/learning%20trade.pdf?dl=0",
+            "https://www.dropbox.com/s/1zjk2f3c/learning%20trade.pdf?dl=1",
+        ),
+        # However it was copied: nothing said of `dl`, or said ahead of the key.
+        ("https://dropbox.com/s/1zjk2f3c/a.pdf", "https://dropbox.com/s/1zjk2f3c/a.pdf?dl=1"),
+        (
+            "https://www.dropbox.com/scl/fi/obdku0kq/paper.pdf?dl=0&rlkey=0zmy8eq9#page=2",
+            "https://www.dropbox.com/scl/fi/obdku0kq/paper.pdf?rlkey=0zmy8eq9&dl=1",
+        ),
+    ],
+)
+def test_a_link_to_a_file_on_dropbox_becomes_the_file(shared, file):
+    """The link is the page with `dl=0` on it, as it is shared, and the file with `dl=1`."""
+    assert downloads.normalize(shared) == file
+    assert downloads.normalize(file) == file
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "https://www.dropbox.com/scl/fo/obdku0kq/AAbc?rlkey=0zmy8eq9&dl=0",
+        "https://www.dropbox.com/sh/obdku0kq/AAbc?dl=0",
+        "https://www.dropbox.com/home/papers",
+        "https://example.org/s/1zjk2f3c/a.pdf?dl=0",
+    ],
+)
+def test_what_is_not_a_file_on_dropbox_is_left_alone(other):
+    assert downloads.normalize(other) == other
+
+
+def test_a_file_that_is_not_handed_over_is_said_to_be_that(monkeypatch):
     """A file not shared by its link answers with the page to sign in at."""
 
     def signed_out(target: str, **_: object) -> downloads.Got:
@@ -218,12 +257,17 @@ def test_a_file_drive_will_not_hand_over_is_said_to_be_that(monkeypatch):
 
     monkeypatch.setattr(downloads, "fetch", signed_out)
     shared = "https://drive.google.com/file/d/1_wYk-BM0/view"
-    with pytest.raises(InvalidInput, match="not shared with anyone who has the link") as said:
+    with pytest.raises(InvalidInput, match="Google Drive did not give a PDF.* not shared with anyone") as said:
         downloads.fetch_pdf(shared, max_bytes=1024)
     assert shared in str(said.value)
     # Asked for by the address it becomes, as the agent's download is, it says the same.
     with pytest.raises(InvalidInput, match="not shared with anyone who has the link"):
         downloads.fetch_pdf(DRIVE_FILE, max_bytes=1024)
+    # Dropbox is asked for the file too, and says the same when it gives none.
+    link = "https://www.dropbox.com/s/1zjk2f3c/a.pdf?dl=0"
+    with pytest.raises(InvalidInput, match="Dropbox did not give a PDF") as said:
+        downloads.fetch_pdf(link, max_bytes=1024)
+    assert link in str(said.value)
     # Any other page is still what it was: a page about a paper.
     with pytest.raises(InvalidInput, match="not of a page about the paper"):
         downloads.fetch_pdf("https://example.org/paper", max_bytes=1024)

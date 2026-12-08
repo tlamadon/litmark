@@ -63,6 +63,10 @@ _DRIVE_HOSTS = ("drive.google.com", "docs.google.com")
 # page that says a large file was not scanned for viruses.
 _DRIVE_DOWNLOAD_HOST = "drive.usercontent.google.com"
 _DRIVE_DOWNLOAD = f"https://{_DRIVE_DOWNLOAD_HOST}/download?id={{id}}&export=download&confirm=t"
+# A file on Dropbox as its link is shared, in the older form and the newer.
+# A folder (`/sh/`, `/scl/fo/`) is not a file, and is not in this.
+_DROPBOX_FILE = re.compile(r"^/(?:s|scl/fi)/[^/]+/[^/]+/?$")
+_DROPBOX_HOSTS = ("dropbox.com", "www.dropbox.com")
 
 
 def mode_of(settings: dict[str, Any]) -> str:
@@ -100,11 +104,44 @@ def _drive_file(parts: urllib.parse.SplitResult) -> str | None:
     return None
 
 
+def _is_dropbox_file(parts: urllib.parse.SplitResult) -> bool:
+    return (parts.hostname or "").lower() in _DROPBOX_HOSTS and bool(_DROPBOX_FILE.match(parts.path))
+
+
+def _dropbox_file(parts: urllib.parse.SplitResult) -> str | None:
+    """A Dropbox link to a file, asking for the file; ``None`` for any other address.
+
+    The link is the same for the page that shows the file and for the file:
+    `dl=0` on it, as it is shared, is the page, and `dl=1` the file. What else
+    is on it — the key the newer links carry — is kept as it is.
+    """
+    if not _is_dropbox_file(parts):
+        return None
+    asked = [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if key != "dl"
+    ]
+    query = urllib.parse.urlencode([*asked, ("dl", "1")])
+    return urllib.parse.urlunsplit(parts._replace(query=query, fragment=""))
+
+
+def _kept_at(target: str) -> str | None:
+    """Whose file an address to fetch is, where it was made from a link shared there."""
+    parts = urllib.parse.urlsplit(target)
+    if parts.hostname == _DRIVE_DOWNLOAD_HOST:
+        return "Google Drive"
+    if _is_dropbox_file(parts):
+        return "Dropbox"
+    return None
+
+
 def normalize(url: str) -> str:
     """The address to fetch: as given, but a page known to stand for a file becomes the file.
 
     An arXiv abstract page becomes its PDF, and a link to a file on Google
-    Drive — which is to a page that shows the file — becomes the file.
+    Drive or on Dropbox — which is to a page that shows the file — becomes
+    the file.
     """
     parts = check_url(url)
     host = (parts.hostname or "").lower()
@@ -115,7 +152,7 @@ def normalize(url: str) -> str:
     drive = _drive_file(parts)
     if drive:
         return _DRIVE_DOWNLOAD.format(id=drive)
-    return urllib.parse.urlunsplit(parts)
+    return _dropbox_file(parts) or urllib.parse.urlunsplit(parts)
 
 
 def _is_public(address: str) -> bool:
@@ -270,13 +307,15 @@ def fetch_pdf(url: str, *, max_bytes: int, timeout: float = FETCH_SECONDS) -> Fe
         timeout=timeout,
     )
     if b"%PDF-" not in got.data[:1024]:
-        if urllib.parse.urlsplit(target).hostname == _DRIVE_DOWNLOAD_HOST:
-            # Drive answers with a page, its own or the one to sign in at, for
-            # a file it will not hand to someone who is not signed in.
+        kept_at = _kept_at(target)
+        if kept_at:
+            # Asked for the file, they answer with a page — their own, or the
+            # one to sign in at — for a file they will not hand to someone
+            # who is not signed in; and with the file, whatever it is.
             raise InvalidInput(
-                f"Google Drive did not give the file at {url}: it answered with a page "
-                f"({got.headers.get_content_type()}), not the file. That is what it does "
-                "when a file is not shared with anyone who has the link, or is not a PDF."
+                f"{kept_at} did not give a PDF at {url}: it answered with "
+                f"{got.headers.get_content_type()}. That is what it does when a file is "
+                "not shared with anyone who has the link, or is not a PDF."
             )
         raise InvalidInput(
             f"What {got.url} returned is not a PDF (it is {got.headers.get_content_type()}). "

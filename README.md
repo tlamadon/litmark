@@ -832,9 +832,10 @@ filled in, and its title; press **Fetch … and add** to confirm. The bookmark
 finds the PDF where the page names it for search engines (the
 `citation_pdf_url` tag most publishers and archives carry); a page that is
 itself a PDF is its own, and an arXiv abstract page is turned into its PDF.
-A link to a file on Google Drive (`drive.google.com/file/d/…/view`), which is
-to a page that shows the file, is turned into the file too, here and wherever
-an address is given; the file has to be shared with anyone who has the link.
+A link to a file on Google Drive (`drive.google.com/file/d/…/view`) or on
+Dropbox (`dropbox.com/scl/fi/…?dl=0`), which is to a page that shows the file,
+is turned into the file too, here and wherever an address is given; the file
+has to be shared with anyone who has the link.
 Where the page names none, the field has the page's own address for you to
 correct.
 

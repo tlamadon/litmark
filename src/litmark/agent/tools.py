@@ -1558,7 +1558,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": (
             "Download a paper from the web into the library, given the address of "
             "its PDF (an arXiv address may be the abstract page, and a file on Google "
-            "Drive the link it is shared by). Use it when the "
+            "Drive or Dropbox the link it is shared by). Use it when the "
             "reader asks for a paper to be added, or names one by its address. The "
             "reader decides whether downloads are allowed: the call may wait while "
             "they are asked, and may come back refused — then say so and leave it, "

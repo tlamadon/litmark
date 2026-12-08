@@ -86,7 +86,7 @@ export function AddPaper() {
   const offered = useMemo(() => offeredIn(window.location.search), [])
   // The PDF where the page named one; the page itself where it did not —
   // which is right when the page is the PDF, an arXiv abstract, or a file
-  // on Google Drive as its link is shared: the server knows those.
+  // on Google Drive or Dropbox as its link is shared: the server knows those.
   const [address, setAddress] = useState(offered.pdf || offered.page)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'asking' })
   const [dragHint, setDragHint] = useState(false)
