@@ -41,11 +41,15 @@ from ..events import (
     RUN_QUEUED,
     RUN_STARTED,
     TEXT_DELTA,
+    TOOL_COMPOSING,
+    TOOL_FINISHED,
+    TOOL_STARTED,
     EventBus,
 )
 from ..workspace import Workspace, utcnow
 from .base import AgentBackend, AgentEvent, RunContext, RunRequest
 from ..skills import read_skill
+from .progress import SummaryProgress
 from .prompts import summary_prompt
 
 log = logging.getLogger(__name__)
@@ -112,6 +116,8 @@ class AgentRunner:
         self._pending: dict[str, tuple[str, RunContext, str]] = {}
         # The run writing each paper's summary, while one is (see `summary_run`).
         self._summary_runs: dict[str, str] = {}
+        # How far each of those runs has got, by run id (see `progress.py`).
+        self._summary_progress: dict[str, SummaryProgress] = {}
         # run id -> (conversation id, task), while the run is going.
         self._running: dict[str, tuple[str, asyncio.Task[None]]] = {}
         self._wake = asyncio.Event()
@@ -618,6 +624,19 @@ class AgentRunner:
         self._bus.publish(DOCUMENT_UPDATED, {"document_ids": [document_id]})
         return str(result["run_id"])
 
+    def _begin_progress(self, run_id: str, kind: str, context: RunContext) -> SummaryProgress | None:
+        """Start keeping how far a summary's run has got; ``None`` for any other run."""
+        if kind != "summary" or not context.document_ids:
+            return None
+        document_id = context.document_ids[0]
+        try:
+            pages = self._documents.get(document_id).page_count
+        except NotFound:
+            pages = None
+        progress = SummaryProgress(document_id=document_id, pages=pages)
+        self._summary_progress[run_id] = progress
+        return progress
+
     def _summary_status(self, document_id: str, status: str, *, error: str | None = None) -> None:
         """Record where a paper's summary stands, and tell every open window.
 
@@ -639,12 +658,16 @@ class AgentRunner:
         if row is None or row["status"] not in (QUEUED_STATUS, RUNNING):
             self._summary_runs.pop(document_id, None)  # Over, however it ended.
             return None
+        progress = self._summary_progress.get(run_id)
         return {
             "run_id": row["id"],
             "status": row["status"],
             # Where it can be watched: the conversation background work is had in.
             "conversation_id": row["conversation_id"],
             "since": row["started_at"],
+            # How far it has got, once it has begun: what it has read and
+            # cited, and whether it is writing. Null while it waits its turn.
+            "progress": progress.as_json() if progress else None,
         }
 
     async def cancel(self, run_id: str) -> dict[str, Any]:
@@ -782,6 +805,9 @@ class AgentRunner:
             effort=effort,
         )
 
+        # A summary says how far it has got, on the page of the summary.
+        progress = self._begin_progress(run_id, kind, context)
+
         text_parts: list[str] = []
         # The block being streamed: fragments the finished block will replace.
         streaming: list[str] = []
@@ -814,12 +840,24 @@ class AgentRunner:
                         event.type, payload, conversation_id=conversation_id, run_id=run_id
                     )
                     continue
+                if event.type == TOOL_COMPOSING:
+                    # Live only, as the fragments of a reply are: the call
+                    # itself is what is kept, once it is made. The text
+                    # before it is not yet whole, and is left to arrive.
+                    if progress is not None:
+                        progress.note(event.type, payload)
+                    self._bus.publish_transient(
+                        event.type, payload, conversation_id=conversation_id, run_id=run_id
+                    )
+                    continue
                 if event.type == TEXT_DELTA:
                     if payload.get("final"):
                         streaming.clear()
                     text_parts.append(str(payload.get("text", "")))
                 elif event.type != DONE:
                     flush_streaming()
+                if progress is not None and event.type in (TOOL_STARTED, TOOL_FINISHED):
+                    progress.note(event.type, payload)
                 if event.type == ERROR:
                     errored = str(payload.get("message", "The run failed."))
                 if event.type == DONE:
@@ -1070,6 +1108,8 @@ class AgentRunner:
                 )
 
     def _finish(self, run_id: str, status: str, *, error: str | None = None) -> None:
+        # Over: how far it had got is nothing to say any more.
+        self._summary_progress.pop(run_id, None)
         self._db.execute(
             "UPDATE runs SET status = ?, ended_at = ?, error = ? WHERE id = ?",
             (status, utcnow(), error, run_id),

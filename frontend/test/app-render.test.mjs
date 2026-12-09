@@ -1535,6 +1535,17 @@ test('a summary on its way says where it stands, and leads to the agent writing 
   assert.equal(notice()?.dataset.standing, 'queued')
   assert.match(notice().textContent, /waiting its turn/)
   assert.ok(notice().classList.contains('working'))
+  // And the steps to it, under that: which are done, which it is at, which are to come.
+  const steps = () =>
+    [...notice().querySelectorAll('.summary-steps li')].map((step) => `${step.dataset.state}: ${step.textContent.replace(' (done)', '')}`)
+  assert.deepEqual(steps(), [
+    'done: ✓Text taken out of the PDF',
+    'now: Waiting its turn',
+    'todo: Reading the paper',
+    'todo: Citing passages',
+    'todo: Writing the summary',
+  ])
+  assert.equal(notice().querySelector('.summary-steps li[aria-current="step"]').dataset.step, 'turn')
 
   // ---- begun: every window hears of the run, and the page says it is being written.
   routes.set('/api/documents/doc-001/summary', standing({ run: { run_id: 'run-9', status: 'running', conversation_id: 'conv-bg', since: '2026-01-01T00:00:00Z' } }))
@@ -1550,11 +1561,40 @@ test('a summary on its way says where it stands, and leads to the agent writing 
   assert.ok(window.requests.includes('GET /api/conversations/conv-bg'), window.requests.join('\n'))
   assert.ok((root.querySelector('.composer')?.textContent ?? '').includes('Work the application started itself'))
 
+  // ---- as the run takes its steps, the page asks how far it has got, and says:
+  // once for several steps that come together, and not for the steps of another run.
+  const running = (progress) =>
+    standing({ run: { run_id: 'run-9', status: 'running', conversation_id: 'conv-bg', since: '2026-01-01T00:00:00Z', progress } })
+  const asked = () => window.requests.filter((request) => request === 'GET /api/documents/doc-001/summary').length
+  routes.set('/api/documents/doc-001/summary', running({ step: 'reading', pages_read: 12, pages: 42, passages: 0 }))
+  const before = asked()
+  told(40, 'tool_started', { run_id: 'run-other', tool: 'read_pages' })
+  await settle(600)
+  assert.equal(asked(), before, 'another run took a step, and the summary was asked for')
+  told(41, 'tool_started', { tool: 'read_pages', tool_use_id: 't1', input: { document_id: 'doc-001', pages: [1, 2] } })
+  told(42, 'tool_finished', { tool: 'read_pages', tool_use_id: 't1', is_error: false, result: {} })
+  told(43, 'tool_started', { tool: 'read_pages', tool_use_id: 't2', input: { document_id: 'doc-001', pages: [3] } })
+  await settle(700)
+  assert.equal(asked(), before + 1)
+  assert.deepEqual(steps().slice(1), [
+    'done: ✓Its turn came',
+    'now: Reading the paper · 12 of 42 pages',
+    'todo: Citing passages',
+    'todo: Writing the summary',
+  ])
+  routes.set('/api/documents/doc-001/summary', running({ step: 'writing', pages_read: 20, pages: 42, passages: 9 }))
+  told(44, 'tool_started', { tool: 'write_summary', tool_use_id: 't3', input: { document_id: 'doc-001' } })
+  await settle(700)
+  assert.deepEqual(steps().slice(2), ['done: ✓Read 20 of 42 pages', 'done: ✓Cited 9 passages', 'now: Writing the summary'])
+  // What is said aloud is the sentence, which changes with the standing: not the counts.
+  assert.match(notice().querySelector('[role="status"]').textContent, /is being written/)
+  assert.equal(notice().querySelector('.summary-steps [role="status"]'), null)
+
   // ---- written: the notice is gone, and the summary is what is on the page.
   routes.set('/api/documents/doc-001/summary', standing({ text: '## Summary\n\nA dynamic model.\n', revision: 'rev-2', status: 'ready', written: true, run: null }))
   routes.set('/api/state', { ...routes.get('/api/state'), documents: [paper('ready')] })
-  told(31, 'file_changed', { change_id: 'chg-2', target_kind: 'summary', target_id: 'doc-001', summary: 'Wrote the summary' })
-  told(32, 'done', { terminal_reason: 'endTurn', status: 'succeeded' })
+  told(51, 'file_changed', { change_id: 'chg-2', target_kind: 'summary', target_id: 'doc-001', summary: 'Wrote the summary' })
+  told(52, 'done', { terminal_reason: 'endTurn', status: 'succeeded' })
   await settle(400)
   assert.equal(notice(), null, 'it is still said to be on its way')
   assert.ok((root.querySelector('.main .cm-content')?.textContent ?? '').includes('A dynamic model.'))
@@ -1562,7 +1602,7 @@ test('a summary on its way says where it stands, and leads to the agent writing 
   // ---- one that failed says so, and is tried again from where it is said.
   routes.set('/api/documents/doc-001/summary', standing({ status: 'failed', error: 'The run finished without writing a summary.', run: null }))
   routes.set('/api/state', { ...routes.get('/api/state'), documents: [paper('failed')] })
-  told(33, 'document_updated', { document_ids: ['doc-001'], conversation_id: null, run_id: null })
+  told(53, 'document_updated', { document_ids: ['doc-001'], conversation_id: null, run_id: null })
   await settle(400)
   assert.equal(notice()?.dataset.standing, 'failed')
   assert.match(notice().textContent, /could not be written\. The run finished without writing a summary\./)

@@ -16,6 +16,10 @@ from typing import Any
 TEXT_DELTA = "text_delta"
 TOOL_STARTED = "tool_started"
 TOOL_FINISHED = "tool_finished"
+# The agent has begun to write a call to a tool, which is not made until it is
+# written whole — and writing a summary into one takes a while. Live only: the
+# call itself, once made, is what is kept.
+TOOL_COMPOSING = "tool_composing"
 FILE_PROPOSED = "file_proposed"
 FILE_CHANGED = "file_changed"
 ERROR = "error"

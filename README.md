@@ -1154,6 +1154,16 @@ place. While a run is at it, the notice has a link, **Watch it being written**,
 that opens the agent's own account of that run in the chat (the conversation
 *Background work* is had in): what it reads, what it cites, what it writes.
 
+Under that, the notice lists **the steps to the summary** and where among them
+it is: the text taken out of the PDF, its turn, the paper read, passages
+cited, the summary written. Those done are ticked, the one it is at is marked,
+and it says what it has come to so far (*Read 15 of 18 pages*, *Citing
+passages · 8 so far*). These are counted from what the agent does, as it does
+it; there is no bar and no time left, because how long the rest takes is not
+known. The agent need not read every page, and reads on while it cites, so the
+count of pages can stop short of the paper's length and can rise after the
+step is ticked.
+
 The same notice says when a summary is being **written again** (the one on the
 page is then the one before), when one **could not be written** and why, with
 **Try again**, and when there is none and no agent to write one. Every open

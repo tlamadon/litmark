@@ -259,6 +259,12 @@ export function App() {
   const [runTick, setRunTick] = useState(0)
   // The summary on show, as the server last told of it: where it stands.
   const [summaryInfo, setSummaryInfo] = useState<SummaryRecord | null>(null)
+  // The run at that summary, for what hears the run's steps as they come; and
+  // a count bumped, a moment after one does, to ask how far it has got.
+  const summaryRun = useRef<string | null>(null)
+  summaryRun.current = summaryInfo?.run?.run_id ?? null
+  const [summaryStep, setSummaryStep] = useState(0)
+  const summaryStepTimer = useRef<number | null>(null)
   // The ink on a paper was saved from another window, or came in from git.
   const [inkNews, setInkNews] = useState<InkNews | null>(null)
 
@@ -870,6 +876,21 @@ export function App() {
           // A paper sent or relabelled from elsewhere is in the record of edits.
           void api.changes().then((payload) => setChanges(payload.changes))
         }
+        if (
+          (event.type === 'tool_composing' ||
+            event.type === 'tool_started' ||
+            event.type === 'tool_finished') &&
+          event.run_id !== null &&
+          event.run_id === summaryRun.current &&
+          summaryStepTimer.current === null
+        ) {
+          // A step of the run writing the summary on show: how far it has got
+          // is asked again, once for the several steps that come together.
+          summaryStepTimer.current = window.setTimeout(() => {
+            summaryStepTimer.current = null
+            setSummaryStep((count) => count + 1)
+          }, 400)
+        }
         if (event.type === 'ink_updated' && typeof event.document_id === 'string') {
           const { document_id: documentId, revision } = event
           setInkNews((before) => ({
@@ -1126,6 +1147,7 @@ export function App() {
     summaryOnShow,
     fileTick,
     runTick,
+    summaryStep,
     summarizedPaper?.summary.status,
     summarizedPaper?.extraction.status,
   ])

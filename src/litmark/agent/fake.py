@@ -17,6 +17,7 @@ from .base import (
     DONE,
     FILE_CHANGED,
     TEXT_DELTA,
+    TOOL_COMPOSING,
     TOOL_FINISHED,
     TOOL_STARTED,
     AgentBackend,
@@ -172,6 +173,8 @@ class FakeBackend(AgentBackend):
                 if name in RUN_TOOLS:
                     arguments.setdefault("run_id", request.run_id)
                 tool_use_id = f"fake-{request.run_id}-{index}"
+                # As the live backend does: the call begun, then the call made.
+                yield AgentEvent(TOOL_COMPOSING, {"tool": name, "tool_use_id": tool_use_id})
                 yield AgentEvent(
                     TOOL_STARTED, {"tool": name, "tool_use_id": tool_use_id, "input": arguments}
                 )

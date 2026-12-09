@@ -2045,6 +2045,75 @@ button.tag:hover {
   font-size: inherit;
 }
 
+/* The steps to a summary, under what is said of it: those done ticked, the
+   one it is at in full ink, those to come fainter. A line of them, which
+   breaks between steps where the page is narrow. */
+.summary-steps {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  margin: 0.2rem 0 0;
+  padding: 0.4rem 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  list-style: none;
+  font-size: 0.82rem;
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.summary-steps li[data-state='now'] {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.summary-steps li[data-state='todo'] {
+  color: var(--muted);
+}
+
+/* Colour is not the only carrier: a tick, a filled mark, a hollow one. */
+.summary-step-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 0.85rem;
+  height: 0.85rem;
+  font-size: 0.8rem;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.summary-steps li[data-state='now'] .summary-step-mark::before,
+.summary-steps li[data-state='todo'] .summary-step-mark::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+
+.summary-steps li[data-state='now'] .summary-step-mark::before {
+  background: currentColor;
+  animation: summary-working 1.4s ease-in-out infinite;
+}
+
+.summary-steps li[data-state='todo'] .summary-step-mark {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summary-steps li[data-state='now'] .summary-step-mark::before {
+    animation: none;
+  }
+}
+
 /* Something is under way: a mark that says so by moving, slowly. */
 .summary-notice-mark {
   flex: none;

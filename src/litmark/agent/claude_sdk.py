@@ -27,6 +27,7 @@ from .base import (
     ERROR,
     FILE_CHANGED,
     TEXT_DELTA,
+    TOOL_COMPOSING,
     TOOL_FINISHED,
     TOOL_STARTED,
     AgentBackend,
@@ -530,6 +531,21 @@ class ClaudeAgentBackend(AgentBackend):
                 text = delta.get("text") if delta.get("type") == "text_delta" else None
                 if isinstance(text, str) and text:
                     events.append(AgentEvent(TEXT_DELTA, {"text": text, "partial": True}))
+            elif raw.get("type") == "content_block_start":
+                # A call to a tool begun: it is made once it is written whole,
+                # which for a summary is most of the time the writing takes.
+                block = raw.get("content_block")
+                block = block if isinstance(block, dict) else {}
+                if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
+                    events.append(
+                        AgentEvent(
+                            TOOL_COMPOSING,
+                            {
+                                "tool": _short_tool_name(block["name"]),
+                                "tool_use_id": str(block.get("id") or ""),
+                            },
+                        )
+                    )
             return events
 
         if kind == "AssistantMessage":

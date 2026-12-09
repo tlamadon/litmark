@@ -314,6 +314,24 @@ def test_a_reply_streams_from_the_sdks_raw_events(services):
         parent_tool_use_id="toolu_1",
     ) == []
 
+    # A call to a tool is said as it is begun: it is made once written whole,
+    # and a summary is written into the call that saves it.
+    (begun,) = stream(
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "tool_use", "id": "toolu_9", "name": "mcp__research__write_summary", "input": {}},
+        }
+    )
+    assert (begun.type, begun.data) == ("tool_composing", {"tool": "write_summary", "tool_use_id": "toolu_9"})
+    # A block of text begun is not a call, and neither is one a sub-agent makes.
+    assert stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}) == []
+    assert stream({"type": "content_block_start", "index": 0}) == []
+    assert stream(
+        {"type": "content_block_start", "content_block": {"type": "tool_use", "id": "t", "name": "x"}},
+        parent_tool_use_id="toolu_1",
+    ) == []
+
 
 @requires_sdk
 def test_a_tool_result_is_matched_to_its_call_and_trimmed(services):

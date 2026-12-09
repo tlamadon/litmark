@@ -6,6 +6,7 @@
  */
 
 import type { Stroke } from './pdf/ink'
+import type { SummaryProgress } from './summaryStanding'
 
 const TOKEN_META = 'meta[name="litmark-token"]'
 
@@ -216,6 +217,8 @@ export interface SummaryRun {
   /** Where it can be watched: the conversation background work is had in. */
   conversation_id: string
   since: string
+  /** How far it has got, once begun; null while it waits, absent from an older server. */
+  progress?: SummaryProgress | null
 }
 
 /** A paper's summary, and where it stands. */

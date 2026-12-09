@@ -104,6 +104,7 @@ const KNOWN_EVENTS = [
   'permission_requested',
   'permission_resolved',
   'settings_updated',
+  'tool_composing',
   'tool_started',
   'tool_finished',
   'file_proposed',

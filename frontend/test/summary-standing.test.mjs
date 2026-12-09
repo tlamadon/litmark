@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { summaryStanding } from './bundle/summaryStanding.mjs'
+import { stepsTo, summaryStanding } from './bundle/summaryStanding.mjs'
 
 const facts = (over = {}) => ({
   extraction: 'ok', status: 'none', error: null, run: null, written: false, agentReady: true, ...over,
@@ -72,4 +72,78 @@ test('a summary there is none of says why, and what can be done from here', () =
   assert.equal(summaryStanding(facts({ status: 'failed', written: false })).kind, 'failed')
   assert.equal(summaryStanding(facts({ status: 'failed', written: true })), null)
   assert.equal(summaryStanding(facts({ status: 'none', written: true })), null)
+})
+
+// ---- the steps to a summary, and where among them it is
+
+const said = (steps) => steps.map((step) => `${{ done: '✓', now: '●', todo: '○' }[step.state]} ${step.says}`)
+const progress = (over = {}) => ({ step: 'starting', pages_read: 0, pages: 42, passages: 0, ...over })
+
+test('a summary on its way lists the steps to it, and which it is at', () => {
+  // Its text first; nothing of the rest has begun.
+  assert.deepEqual(said(summaryStanding(facts({ extraction: 'running' })).steps), [
+    '● Taking the text out of the PDF',
+    '○ Its turn',
+    '○ Reading the paper',
+    '○ Citing passages',
+    '○ Writing the summary',
+  ])
+  // Then its turn is waited for.
+  assert.deepEqual(said(summaryStanding(facts({ status: 'queued', run: run('queued') })).steps).slice(0, 3), [
+    '✓ Text taken out of the PDF',
+    '● Waiting its turn',
+    '○ Reading the paper',
+  ])
+  assert.equal(summaryStanding(facts({ status: 'queued' })).steps[1].state, 'now')
+  // With no agent there is no summary to come, and no steps to one.
+  assert.equal(summaryStanding(facts({ extraction: 'pending', agentReady: false })).steps, undefined)
+  // Nor are there any once nothing is under way.
+  assert.equal(summaryStanding(facts({ status: 'failed' })).steps, undefined)
+  assert.equal(summaryStanding(facts()).steps, undefined)
+})
+
+test('the run says how far it has got: the pages read, the passages cited, the writing', () => {
+  const at = (over) =>
+    said(summaryStanding(facts({ status: 'queued', run: { ...run('running'), progress: progress(over) } })).steps)
+  // Just begun: on its way to the paper.
+  assert.deepEqual(at({}), [
+    '✓ Text taken out of the PDF',
+    '✓ Its turn came',
+    '● Reading the paper',
+    '○ Citing passages',
+    '○ Writing the summary',
+  ])
+  assert.deepEqual(at({ step: 'reading', pages_read: 12 }).slice(2), [
+    '● Reading the paper · 12 of 42 pages',
+    '○ Citing passages',
+    '○ Writing the summary',
+  ])
+  // It reads on once it has begun to cite: the step behind it says what it has come to.
+  assert.deepEqual(at({ step: 'citing', pages_read: 18, passages: 1 }).slice(2), [
+    '✓ Read 18 of 42 pages',
+    '● Citing passages · 1 so far',
+    '○ Writing the summary',
+  ])
+  assert.deepEqual(at({ step: 'writing', pages_read: 20, passages: 9 }).slice(2), [
+    '✓ Read 20 of 42 pages',
+    '✓ Cited 9 passages',
+    '● Writing the summary',
+  ])
+  // One of each, and a paper whose length is not known.
+  assert.deepEqual(at({ step: 'writing', pages_read: 1, pages: null, passages: 1 }).slice(2, 4), [
+    '✓ Read 1 page',
+    '✓ Cited 1 passage',
+  ])
+  assert.deepEqual(at({ step: 'writing', pages: 1, pages_read: 1 }).slice(2, 4), ['✓ Read 1 of 1 page', '✓ No passage cited'])
+  // Written without the paper being read here at all: said as it is.
+  assert.deepEqual(at({ step: 'citing' }).slice(2, 4), ['✓ Paper read', '● Citing passages'])
+})
+
+test('a server that does not say how far the run has got is not made to', () => {
+  assert.deepEqual(said(stepsTo('run', undefined)), [
+    '✓ Text taken out of the PDF',
+    '✓ Its turn came',
+    '● Reading the paper and writing',
+  ])
+  assert.deepEqual(said(summaryStanding(facts({ status: 'queued', run: run('running') })).steps).length, 3)
 })
