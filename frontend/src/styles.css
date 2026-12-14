@@ -1378,6 +1378,17 @@ button.tag:hover {
   padding: 0.1rem 0.5rem 0.3rem;
 }
 
+/* What is said before a paper is removed: what refers to it, one to a line. */
+.paper-removal .removal-refers {
+  flex: 1 1 100%;
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.paper-removal .removal-refers li {
+  margin: 0.1rem 0;
+}
+
 /* A link out of the application — an author's page, a paper where it is
    public — marked as one, and kept to a line. */
 .outside {

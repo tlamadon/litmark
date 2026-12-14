@@ -202,6 +202,21 @@ class ReferenceStore:
                 self._write(raw)
             return touched
 
+    def mark_found(self, document_id: str) -> list[str]:
+        """The reverse, for a paper put back: its passages are where they were."""
+        with self._lock:
+            raw = self._load_raw()
+            touched = []
+            for ref_id, payload in raw["references"].items():
+                if payload.get("document_id") == document_id and payload.get("status") == MISSING_SOURCE:
+                    # What it was before is told by what it holds: a passage
+                    # marked on the page, or the page alone.
+                    payload["status"] = RESOLVED if payload.get("rects") else PAGE_ONLY
+                    touched.append(ref_id)
+            if touched:
+                self._write(raw)
+            return touched
+
     def _write(self, raw: dict[str, Any]) -> None:
         raw["schema_version"] = SCHEMA_VERSION
         atomic_write_text(self.path, json.dumps(raw, indent=2, ensure_ascii=False) + "\n")
@@ -276,6 +291,53 @@ def locate_quote(
             message="The passage was found in the page text but has no usable geometry.",
         )
     return Match(status=RESOLVED, rects=rects, quote=page_text[raw_start:raw_end])
+
+
+def passage_context(
+    page: PageExtraction,
+    quote: str,
+    *,
+    prefix: str | None = None,
+    suffix: str | None = None,
+    chars: int = 300,
+) -> tuple[str, str] | None:
+    """What is written just before and just after a quotation on its page.
+
+    For a passage shown away from its paper: a quotation is cut where the
+    citing of it needed, often mid-argument, and reads as what it is only with
+    the lines around it. Found as a quotation is located — folded the same
+    way — and where it is on the page more than once, told apart by what was
+    said to surround it, or else taken at its first place. ``None`` where the
+    page does not hold it (any more).
+    """
+    needle = normalize_text((quote or "").strip()).text.strip()
+    if not needle or not page.text.strip():
+        return None
+    normalized_page = normalize_text(page.text)
+    positions = _find_all(normalized_page.lowered, needle.lower())
+    if not positions:
+        return None
+    if len(positions) > 1:
+        positions = (
+            _disambiguate(normalized_page.lowered, positions, len(needle), prefix, suffix)
+            or positions
+        )
+    start = positions[0]
+    raw_start = normalized_page.offsets[start]
+    raw_end = normalized_page.offsets[start + len(needle) - 1] + 1
+    # On one line, cut to whole words, with `…` wherever more of the page was left off.
+    text = page.text
+    chars = max(0, int(chars))
+    low, high = max(0, raw_start - chars), min(len(text), raw_end + chars)
+    before, after = text[low:raw_start].split(), text[raw_end:high].split()
+    if low > 0 and not text[low - 1].isspace() and not text[low].isspace() and len(before) > 1:
+        before = before[1:]  # The cut fell inside this word.
+    if high < len(text) and not text[high - 1].isspace() and not text[high].isspace() and len(after) > 1:
+        after = after[:-1]
+    return (
+        ("…" if low > 0 and before else "") + " ".join(before),
+        " ".join(after) + ("…" if high < len(text) and after else ""),
+    )
 
 
 # How many places a search of one paper marks. Past it the reader is told
@@ -474,6 +536,11 @@ def source_ids_in_markdown(text: str) -> set[str]:
     Links inside code are ignored: they are documentation, not citations.
     """
     return set(_SOURCE_LINK_RE.findall(strip_code(text)))
+
+
+def source_ids_in_order(text: str) -> list[str]:
+    """The same, each once, in the order they are cited."""
+    return list(dict.fromkeys(_SOURCE_LINK_RE.findall(strip_code(text))))
 
 
 def paper_ids_in_markdown(text: str) -> set[str]:

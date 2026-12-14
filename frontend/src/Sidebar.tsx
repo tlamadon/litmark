@@ -14,7 +14,7 @@
 
 import { useState } from 'preact/hooks'
 
-import { api } from './api'
+import { api, ApiError } from './api'
 import type {
   AuthorRecord,
   ChangeRecord,
@@ -31,6 +31,7 @@ import { describeOrigin } from './chat/describe'
 import { IngestionStatus } from './Library'
 import { BarIcon } from './PaneHead'
 import { nameOf } from './papers'
+import { removalSays, type PaperUses } from './removal'
 import { TagFilter, TagInput } from './Tags'
 
 /** What the panel is about: the note or the paper in the main area. */
@@ -72,6 +73,10 @@ export interface SidebarProps {
   onOpenSkill: () => void
   /** Delete a note. What it held is kept, and listed under Recent edits to undo. */
   onDeleteNote: (noteId: string) => Promise<void>
+  /** Take a paper out of the library. It is kept aside, and Recent edits puts it back. */
+  onRemovePaper: (documentId: string) => Promise<void>
+  /** The other workspaces a paper is open in, by what each goes by. */
+  workspacesWith: (documentId: string) => string[]
   /** Go to what is kept of an author, and their papers. */
   onOpenAuthor: (authorId: string) => void
   /** Say what a paper is — title, authors, year — and where it is public. Rejects with the reason. */
@@ -366,7 +371,114 @@ function PaperAbout(props: SidebarProps & { document: DocumentRecord }) {
           Summarizing skill
         </button>
       </div>
+      <PaperRemoval
+        key={document.document_id}
+        documentId={document.document_id}
+        workspaces={props.workspacesWith(document.document_id)}
+        onRemove={props.onRemovePaper}
+      />
     </section>
+  )
+}
+
+/**
+ * The way to take a paper out of the library, and what is said first: what
+ * refers to it and will be left pointing at nothing, and what is its own and
+ * goes with it. Asked of the server when the reader asks, not before — it
+ * reads every note — and nothing is removed until they have seen the answer.
+ */
+function PaperRemoval(props: {
+  documentId: string
+  workspaces: string[]
+  onRemove: (documentId: string) => Promise<void>
+}) {
+  const [asked, setAsked] = useState<'no' | 'asking' | PaperUses | { failed: string }>('no')
+  const [removing, setRemoving] = useState(false)
+  const ask = (): void => {
+    setAsked('asking')
+    api.paperUses(props.documentId).then(setAsked, (error: unknown) =>
+      setAsked({
+        failed:
+          error instanceof ApiError
+            ? error.body.message
+            : 'What refers to this paper could not be looked up.',
+      }),
+    )
+  }
+  if (asked === 'no') {
+    return (
+      <div class="entry-actions">
+        <button type="button" class="link" data-action="remove-paper" onClick={ask}>
+          Remove from library
+        </button>
+      </div>
+    )
+  }
+  if (asked === 'asking') {
+    return (
+      <div class="conv-confirm entry-confirm paper-removal" role="status">
+        <span class="muted">Looking for what refers to this paper…</span>
+      </div>
+    )
+  }
+  const cancel = (
+    <button type="button" onClick={() => setAsked('no')}>
+      Cancel
+    </button>
+  )
+  if ('failed' in asked) {
+    return (
+      <div class="conv-confirm entry-confirm paper-removal" role="alert">
+        <span>{asked.failed}</span>
+        {cancel}
+      </div>
+    )
+  }
+  if (asked.busy) {
+    return (
+      <div class="conv-confirm entry-confirm paper-removal" role="status">
+        <span>{asked.busy}</span>
+        {cancel}
+      </div>
+    )
+  }
+  const said = removalSays(asked, props.workspaces)
+  return (
+    <div class="conv-confirm entry-confirm paper-removal" role="group" aria-label="Remove this paper">
+      <span>
+        <strong>Remove this paper from the library?</strong>
+      </span>
+      {said.refers.length > 0 ? (
+        <ul class="removal-refers" aria-label="What refers to it">
+          {said.refers.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      ) : (
+        <span data-refers="nothing">Nothing refers to it.</span>
+      )}
+      {said.refers.length > 0 && (
+        <span>Those are left as they are, and their links to it will say that it is gone.</span>
+      )}
+      {said.goes && <span>{said.goes}</span>}
+      <span class="muted">It can be brought back from Recent edits.</span>
+      <button
+        type="button"
+        class="danger"
+        data-action="confirm-remove-paper"
+        disabled={removing}
+        onClick={() => {
+          setRemoving(true)
+          void props.onRemove(props.documentId).finally(() => {
+            setRemoving(false)
+            setAsked('no')
+          })
+        }}
+      >
+        {removing ? 'Removing…' : 'Remove'}
+      </button>
+      {cancel}
+    </div>
   )
 }
 
@@ -519,17 +631,21 @@ function RecentEdits(props: SidebarProps) {
           const author = isAuthor
             ? props.authors.find((item) => item.author_id === change.target_id)
             : undefined
+          const paper =
+            isNote || isSkill || isAuthor
+              ? undefined
+              : props.documents.find((document) => document.document_id === change.target_id)
           const name = isSkill
             ? 'how papers are summarized'
             : isNote
             ? (note?.title ?? change.target_id)
             : isAuthor
             ? (author?.name ?? change.target_id)
-            : (nameOf(
-                props.documents.find((document) => document.document_id === change.target_id),
-              ) ?? change.target_id)
-          // A note that was deleted is named, and there is nothing to open.
-          const gone = (isNote && !note) || (isAuthor && !author)
+            : (nameOf(paper) ?? 'a paper no longer in the library')
+          // A note that was deleted is named, and there is nothing to open. So
+          // too a paper that was removed: what was done to it says which it was.
+          const gone =
+            (isNote && !note) || (isAuthor && !author) || (!isNote && !isAuthor && !isSkill && !paper)
           const open = (): void => {
             if (isSkill) props.onOpenSkill()
             else if (isAuthor) props.onOpenAuthor(change.target_id)

@@ -72,6 +72,16 @@ def add_comment(text: str | None, link: str, comment: str) -> str:
     return f"{section}\n{after}" if after else section
 
 
+def comments_in(text: str | None) -> int:
+    """How many comments a summary holds: the items of its section."""
+    text = text or ""
+    span = _span(text)
+    if span is None:
+        return 0
+    _start, body, end = span
+    return sum(1 for line in text[body:end].splitlines() if line.startswith("- "))
+
+
 def without_comments(text: str | None) -> str:
     """The summary proper: what is written of the paper, apart from the comments."""
     text = text or ""

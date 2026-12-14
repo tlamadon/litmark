@@ -6,6 +6,7 @@
  */
 
 import type { Stroke } from './pdf/ink'
+import type { PaperUses } from './removal'
 import type { SummaryProgress } from './summaryStanding'
 
 const TOKEN_META = 'meta[name="litmark-token"]'
@@ -766,11 +767,17 @@ export const api = {
     request<{ author_id: string; forgotten: boolean }>(`/authors/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  /** What refers to a paper and what goes with it: asked before it is removed. */
+  paperUses: (id: string) => request<PaperUses>(`/documents/${encodeURIComponent(id)}/uses`),
+  /** Take a paper out of the library. It is kept aside, and Recent edits puts it back. */
   deleteDocument: (id: string) =>
-    request<{ deleted: string; references_marked_missing: string[] }>(
-      `/documents/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-    ),
+    request<{
+      deleted: string
+      name: string
+      change_id: string
+      references_marked_missing: string[]
+      uses: PaperUses
+    }>(`/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   search: (query: string) =>
     request<{ query: string; passages: SearchHit[]; notes: { note_id: string; title: string; snippet: string }[] }>(

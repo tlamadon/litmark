@@ -245,6 +245,29 @@ test('steps are described in the terms of the project, and say what they open', 
   assert.equal(cited.verb, 'cited')
   assert.deepEqual(cited.open, { kind: 'reference', referenceId: 'ref-007' })
 
+  // The passages that citations are to, read back: one said by where it is, several counted.
+  const passage = describeTool(
+    {
+      kind: 'tool',
+      id: 'p',
+      tool: 'read_sources',
+      input: { reference_ids: ['source:ref-007'] },
+      result: { sources: [{ reference_id: 'ref-007', found: true, document_id: 'doc-001', page_number: 12, quote: 'a mobility restriction' }] },
+      finished: true,
+      isError: false,
+    },
+    NAMES,
+  )
+  assert.equal(passage.verb, 'read')
+  assert.equal(passage.target, 'the passage cited in Mobility Restrictions, p. 12 — “a mobility restriction”')
+  assert.deepEqual(passage.open, { kind: 'reference', referenceId: 'ref-007' })
+  const passages = describeTool(
+    { kind: 'tool', id: 'q', tool: 'read_sources', input: { reference_ids: ['ref-007', 'ref-008', 'ref-009'] }, result: null, finished: false, isError: false },
+    NAMES,
+  )
+  assert.equal(passages.target, '3 cited passages')
+  assert.deepEqual(passages.open, { kind: 'reference', referenceId: 'ref-007' })
+
   const missed = describeTool(
     {
       kind: 'tool',

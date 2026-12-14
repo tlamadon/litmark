@@ -2279,6 +2279,26 @@ export function App() {
     return false
   }
 
+  /**
+   * Take a paper out of the library, and close it where it is open here. What
+   * referred to it was said before this was asked for (see `removal.ts`); it
+   * is kept aside, and Recent edits puts it back.
+   */
+  const removePaper = async (documentId: string): Promise<void> => {
+    try {
+      await api.deleteDocument(documentId)
+    } catch (error) {
+      setInsertNotice(
+        error instanceof ApiError ? error.body.message : 'The paper could not be removed.',
+      )
+      return
+    }
+    closeText(targetKey({ kind: 'summary', documentId }))
+    closePaper(documentId)
+    await refreshState()
+    setChanges((await api.changes()).changes)
+  }
+
   // Where a step back would go, in the text and in the paper: the last place
   // on each trail that is still there and is not where the reader already is.
   const trail = workspaceId ? trails.current.get(workspaceId) : undefined
@@ -2579,6 +2599,20 @@ export function App() {
         setAboutFor(null)
         await deleteNote(noteId)
       }}
+      onRemovePaper={async (documentId) => {
+        setAboutFor(null)
+        await removePaper(documentId)
+      }}
+      // Where else it is open: the workspace on screen is the one it is being removed from.
+      workspacesWith={(documentId) =>
+        workspaces
+          .filter((workspace) => workspace.workspace_id !== workspaceId)
+          .filter((workspace) => {
+            const seen = seenIn(workspace)
+            return seen.papers.includes(documentId) || seen.documentId === documentId
+          })
+          .map(workspaceLabel)
+      }
       onSetDetails={async (documentId, details) => {
         await api.setDetails(documentId, details)
         await refreshState()

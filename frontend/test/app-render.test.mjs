@@ -1498,6 +1498,88 @@ test('a paper added from its page is opened from there, in a workspace or a new 
   assert.equal(none.window.location.pathname + none.window.location.search, '/')
 })
 
+test('a paper is removed from the library once what refers to it has been said', async (t) => {
+  const paper = { ...STATE.documents[0], label: 'Olley & Pakes (1996)', summary: { status: 'ready', error: null, generated_at: null }, summary_text: 'A dynamic model.' }
+  const other = { ...WORKSPACE, workspace_id: 'ws-2', title: 'Minimum wage', untitled: false, view: { papers: ['doc-001'], documentId: 'doc-001' } }
+  const routes = new Map(ROUTES)
+  routes.set('/api/state', { ...STATE, documents: [paper], workspaces: [WORKSPACE, other] })
+  routes.set('/api/workspaces', { workspaces: [WORKSPACE, other] })
+  routes.set('/api/documents/doc-001/summary', { document_id: 'doc-001', text: '## Summary\n\nA dynamic model.\n', revision: 'rev-1', status: 'ready', error: null, written: true, run: null, extraction_status: 'ok', extraction_quality: 'ok', extraction_warnings: [] })
+  routes.set('/api/related?paper', { notes: [], mentions: [], mentioned_by: [], same_tags: [] })
+  const uses = {
+    document_id: 'doc-001', name: 'Olley & Pakes (1996)',
+    notes: [{ note_id: 'welcome', title: 'Welcome', count: 2 }],
+    summaries: [], passages: 3, has_summary: true, comments: 2, strokes: 0, busy: null,
+  }
+  routes.set('/api/documents/doc-001/uses', uses)
+  const dom = buildDom({ routes })
+  const { window } = dom
+  t.after(() => window.close())
+  // The server takes the paper out, and says what it did.
+  const answer = window.fetch
+  window.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url
+    if (init.method === 'DELETE' && url.split('?')[0].endsWith('/api/documents/doc-001')) {
+      window.requests.push('DELETE /api/documents/doc-001')
+      routes.set('/api/state', { ...routes.get('/api/state'), documents: [] })
+      routes.set('/api/changes', {
+        changes: [{ change_id: 'chg-9', target_kind: 'document', target_id: 'doc-001', origin: 'user', summary: 'Removed Olley & Pakes (1996) from the library', base_revision: null, new_revision: null, undoable: true, undone_at: null, created_at: '2026-01-01T00:00:09Z' }],
+      })
+      return { ok: true, status: 200, text: async () => JSON.stringify({ deleted: 'doc-001', name: uses.name, change_id: 'chg-9', references_marked_missing: [], uses }) }
+    }
+    return answer(input, init)
+  }
+  const errors = []
+  window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+  window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  await settle(300)
+  const root = window.document.getElementById('app')
+
+  click(root.querySelector('.library .card.paper .card-open'))
+  await settle(300)
+  assert.ok((root.querySelector('.main .cm-content')?.textContent ?? '').includes('A dynamic model.'))
+  // What goes with the paper is let down from the end of its bar: the way to remove it is there.
+  click(root.querySelector('.main [data-action="about"]'))
+  await settle(100)
+  const removal = () => root.querySelector('.paper-removal')
+  const offer = root.querySelector('[data-action="remove-paper"]')
+  assert.equal(offer?.textContent, 'Remove from library')
+  assert.equal(removal(), null, 'it is asked about before it is asked for')
+
+  // ---- asked for: nothing is removed; what refers to it is looked up and said.
+  click(offer)
+  await settle(200)
+  assert.ok(window.requests.includes('GET /api/documents/doc-001/uses'), window.requests.join('\n'))
+  assert.ok(!window.requests.includes('DELETE /api/documents/doc-001'))
+  assert.match(removal().textContent, /Remove this paper from the library\?/)
+  assert.deepEqual(
+    [...removal().querySelectorAll('.removal-refers li')].map((line) => line.textContent),
+    ['The note “Welcome” refers to it.', 'It is open in the workspace “Minimum wage”.'],
+  )
+  assert.match(removal().textContent, /their links to it will say that it is gone/)
+  assert.match(removal().textContent, /Its summary and your 2 comments on it go with it\./)
+  assert.match(removal().textContent, /brought back from Recent edits/)
+
+  // ---- thought better of: it is as it was.
+  click([...removal().querySelectorAll('button')].find((button) => button.textContent === 'Cancel'))
+  await settle(50)
+  assert.equal(removal(), null)
+  assert.ok(!window.requests.includes('DELETE /api/documents/doc-001'))
+
+  // ---- confirmed: it is taken out, and is no longer open here.
+  click(root.querySelector('[data-action="remove-paper"]'))
+  await settle(200)
+  click(removal().querySelector('[data-action="confirm-remove-paper"]'))
+  await settle(500)
+  assert.ok(window.requests.includes('DELETE /api/documents/doc-001'), window.requests.join('\n'))
+  assert.equal(root.querySelector('.main .cm-content'), null, 'its summary is still on the page')
+  assert.equal(root.querySelector('aside.source .pdf-title'), null, 'the paper is still open beside it')
+  assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
+})
+
 test('a summary on its way says where it stands, and leads to the agent writing it', async (t) => {
   const BACKGROUND = { ...CONVERSATION, conversation_id: 'conv-bg', title: 'Background work', kind: 'system', workspace_id: null }
   const paper = (summary) => ({ ...STATE.documents[0], label: 'Olley & Pakes (1996)', summary: { status: summary, error: null, generated_at: null }, summary_text: null })

@@ -664,13 +664,25 @@ def build_router() -> APIRouter:
             }
         return {"queued": True, "run_id": run_id, "status": QUEUED}
 
+    @router.get("/documents/{document_id}/uses")
+    async def document_uses(request: Request, document_id: str) -> dict[str, Any]:
+        """What refers to a paper and what goes with it: asked before it is removed."""
+        return await run_in_threadpool(services_of(request).paper_uses, document_id)
+
     @router.delete("/documents/{document_id}", status_code=200)
     async def delete_document(request: Request, document_id: str) -> dict[str, Any]:
+        """Take a paper out of the library. It is kept aside, and can be put back.
+
+        The reader's doing, from the page: no agent and no session elsewhere is
+        given the means to it.
+        """
         services = services_of(request)
-        services.documents.delete(document_id)
-        # References survive as a recoverable missing-source state.
-        touched = services.references.mark_missing(document_id)
-        return {"deleted": document_id, "references_marked_missing": touched}
+        services.documents.get(document_id)
+        # A summary of it under way has nothing left to be written of.
+        run = services.runner.summary_run(document_id)
+        if run is not None:
+            await services.runner.cancel(run["run_id"])
+        return await run_in_threadpool(services.remove_paper, document_id)
 
     # --------------------------------------------------------------- search
 
@@ -1110,6 +1122,15 @@ def build_router() -> APIRouter:
             raise InvalidInput(
                 "This change has no previous content to restore (it created the file)."
             )
+        if row["target_kind"] == "document":
+            # A paper taken out of the library: put back whole, from where it was kept.
+            await run_in_threadpool(
+                services.restore_paper, row["target_id"], row["snapshot_path"]
+            )
+            services.db.execute(
+                "UPDATE changes SET undone_at = ? WHERE id = ?", (utcnow(), change_id)
+            )
+            return {"change_id": change_id, "revision": None, "undone": True}
         snapshot = services.workspace.resolve_inside(row["snapshot_path"])
         if not snapshot.is_file():
             raise NotFound("The recovery snapshot for this change is missing.")

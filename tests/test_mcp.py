@@ -397,3 +397,112 @@ def test_recall_finds_notes_summaries_and_passages_together(outside, services, p
 
     nothing, _ = call(outside, "recall", {"query": "cryptocurrency"})
     assert nothing["count"] == 0
+
+
+# --------------------------------------------- the passages that links cite
+
+
+def test_a_session_reads_the_passages_that_a_note_cites(outside, services, paper_one):
+    """A note cites by links; whoever reads it as text has the link, and now the passage."""
+    _, sent = send_paper(outside, paper_one, filename="mobility.pdf", summarize=False)
+    mobility = sent.json()["document_id"]
+    cited, _ = call(
+        outside,
+        "resolve_source",
+        {"document_id": mobility, "page_number": 2, "quote": "orthogonal to the timing of the reform"},
+    )
+    whole_page, _ = call(
+        outside, "resolve_source", {"document_id": mobility, "page_number": 1, "allow_page_only": True}
+    )
+    # The second of the three places it is written on the page: told apart by what follows it.
+    repeated, _ = call(
+        outside,
+        "resolve_source",
+        {
+            "document_id": mobility,
+            "page_number": 2,
+            "quote": "The effect is economically meaningful.",
+            "prefix": "timing of the reform.",
+            "suffix": "Table 1 reports",
+        },
+    )
+    assert (cited["status"], whole_page["status"], repeated["status"]) == ("resolved", "page_only", "resolved")
+    recorded = changes(outside)
+
+    read, failed = call(
+        outside,
+        "read_sources",
+        # As they are written in a link, or bare; one asked for twice; one there is not.
+        {"reference_ids": [f"source:{cited['reference_id']}", cited["reference_id"], whole_page["reference_id"],
+                           repeated["reference_id"], "ref-999"]},
+    )
+    assert not failed, read
+    passage, page_only, second_place, missing = read["sources"]
+    assert read["truncated"] is False
+
+    # The passage: the paper, the page, the paper's own words, and what is around them.
+    assert passage["found"] is True
+    assert (passage["document_id"], passage["page_number"], passage["status"]) == (mobility, 2, "resolved")
+    assert passage["quote"] == "orthogonal to the timing of the reform"
+    assert passage["before"].endswith("Assumption 2 requires that unobserved ability is")
+    assert passage["after"].startswith(". The effect is economically meaningful.")
+    assert passage["title"] == "Mobility Restrictions and Wage Growth"
+    # And the links to write it down with: the paper's, and the citation's.
+    assert passage["paper_link"].endswith(f"](paper:{mobility})")
+    assert passage["cite"].endswith(f", p. 2](source:{cited['reference_id']})")
+
+    # A citation of a page has no passage to show, and says so.
+    assert (page_only["found"], page_only["status"], page_only["quote"]) == (True, "page_only", None)
+    assert "before" not in page_only and "no passage" in page_only["message"]
+    # Written three times on the page, it is shown where it was cited.
+    assert second_place["before"].endswith("timing of the reform.")
+    assert second_place["after"].startswith("Table 1 reports the baseline estimates.")
+    # One there is not is said to be that, and the others are still given.
+    assert (missing["reference_id"], missing["found"]) == ("ref-999", False)
+
+    # As much of the page as is asked for, or none of it.
+    bare, _ = call(outside, "read_sources", {"reference_ids": [cited["reference_id"]], "context_chars": 0})
+    assert "before" not in bare["sources"][0] and bare["sources"][0]["quote"] == passage["quote"]
+    short, _ = call(outside, "read_sources", {"reference_ids": [cited["reference_id"]], "context_chars": 20})
+    # Cut to whole words: the one the cut falls in is left off, and that is marked.
+    assert short["sources"][0]["before"] == "…ability is"
+    assert short["sources"][0]["after"].endswith("…") and len(short["sources"][0]["after"]) <= 21
+
+    # It changes nothing, so nothing is recorded of it.
+    assert changes(outside) == recorded
+    assert services.references.get(cited["reference_id"]).quote == passage["quote"]
+
+
+def test_recall_gives_the_passages_cited_in_what_it_finds(outside, paper_one):
+    """What the memory points to in a paper comes back with it, to be shown."""
+    _, sent = send_paper(outside, paper_one, filename="mobility.pdf", summarize=False)
+    mobility = sent.json()["document_id"]
+    cited, _ = call(
+        outside,
+        "resolve_source",
+        {"document_id": mobility, "page_number": 2, "quote": "orthogonal to the timing of the reform"},
+    )
+    link = f"[Assumption 2, p. 2](source:{cited['reference_id']})"
+    call(outside, "append_note", {"note_id": "identification", "text": f"The reform's timing is taken as exogenous: {link}."})
+    call(outside, "append_note", {"note_id": "todo", "text": "Read about the reform."})
+
+    found, failed = call(outside, "recall", {"query": "timing exogenous"})
+    assert not failed
+    assert [note["note_id"] for note in found["notes"]] == ["identification"]
+    (source,) = found["sources"]
+    assert source["reference_id"] == cited["reference_id"]
+    assert (source["document_id"], source["page_number"]) == (mobility, 2)
+    assert source["quote"] == "orthogonal to the timing of the reform"
+    # The quotation alone here; `read_sources` gives what is around it.
+    assert "before" not in source
+    assert found["more_sources"] == []
+
+    # What cites nothing brings no passages with it.
+    plain, _ = call(outside, "recall", {"query": "read reform"})
+    assert [note["note_id"] for note in plain["notes"]] == ["todo"]
+    assert plain["sources"] == []
+
+
+def test_the_passages_are_offered_as_something_that_changes_nothing(outside):
+    listed = {tool["name"]: tool for tool in rpc(outside, "tools/list").json()["result"]["tools"]}
+    assert listed["read_sources"]["annotations"]["readOnlyHint"] is True

@@ -192,6 +192,8 @@ A page-only citation has no rectangles and so draws no mark; the panel says the 
 
 Changing the imported PDF creates a new document version/identity rather than silently moving old references to different bytes. Deleting or relocating a source must produce a recoverable missing-source state.
 
+*(Added after v0.1.)* **Removing a document.** A document is removed by the reader, from its panel in the interface; no agent tool and no MCP tool removes one. `GET /api/documents/{id}/uses` says first what refers to it — the notes that cite or name it with their counts, the other documents whose summaries name it, the passages registered on it — and what is its own (whether it has a summary, how many comments, how many strokes of ink); the interface adds the other workspaces it is open in, shows all of it, and removes only on confirmation. `DELETE /api/documents/{id}` then moves the document's directory whole under `.research/history/`, marks its references `missing_source`, records the removal as a change by the user, and announces it to open windows. A document whose text is still being extracted is refused; a summary run on it is cancelled. Nothing that referred to it is rewritten. Undoing the change moves the directory back and restores its references to what they were (`resolved` where a passage is marked, `page_only` otherwise); it is refused once undone, or where the kept directory is not on this machine. Removed IDs are written to `removed.json` in the project, with each document's name, title, hash and time of removal, and `next_id` skips them: an ID is never reused, on any machine the project is synced to, so a link to a removed document cannot come to mean another.
+
 ### Exporting a bibliography
 
 A citation points at a passage; a bibliography lists the works those passages are in. The project exports an ordinary BibTeX file, `references.bib`, with **one entry per imported document** — not one per reference, which would turn every quotation into a separate work. The page belongs in the citation command instead, so the export also returns, for each reference ID, the `\cite[p.~12]{key}` that cites it, using the printed page label when the PDF has one and the physical page number otherwise.
@@ -270,6 +272,7 @@ Provide project tools with explicit schemas:
 | `read_pages` | Extracted page text and extraction warnings. |
 | `read_note` | Markdown text and current revision/hash. |
 | `resolve_source` | A registered reference ID or an explicit matching failure. |
+| `read_sources` | For reference IDs as cited in notes and summaries: the document, the page, the quotation as stored, and the page text just before and after it (300 characters a side by default, at most 1,500; cut to whole words). Up to 20 a call; one that does not exist is said so, and the others still given. Read-only. `recall` returns the same, without the surrounding text, for the first citations in the excerpts it found. |
 | `write_note` / `patch_note` | A version-checked edit with a persisted change record. |
 | `append_note` | Text added at the end of a note (created if absent), without the caller reading it first. |
 | `read_summary` / `write_summary` | A document summary and its revision; writes are version-checked like notes. |

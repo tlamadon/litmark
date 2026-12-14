@@ -24,10 +24,10 @@ from .agent.claude_sdk import _runtime_path
 from .agent.runner import DEFAULT_PARALLEL_RUNS, AgentRunner
 from .spaces import Spaces
 from . import downloads, web
-from .agent.tools import AGENT, ProjectTools
+from .agent.tools import AGENT, USER, ProjectTools
 from .authors import AuthorStore, Directory
 from .bibliography import Bibliography, build_bibliography
-from .comments import add_comment
+from .comments import add_comment, comments_in, without_comments
 from .db import Database
 from .documents import Document, DocumentStore, normalize_tags
 from .downloads import Permissions
@@ -47,6 +47,7 @@ from .gitsync import GitError, GitSync
 from .ink import InkStore
 from .jobs import JobQueue
 from .papersync import PaperSync
+from .related import related_to_document
 from .references import (
     PAGE_ONLY,
     RESOLVED,
@@ -405,6 +406,88 @@ class Services:
             self.enqueue_extraction(document_id, summarize=summarize)
         self.announce_documents([document_id])
         return {"document_id": document_id, "duplicate": duplicate}
+
+    # ------------------------------------------------------------- removal
+
+    def paper_uses(self, document_id: str) -> dict[str, Any]:
+        """What refers to a paper, and what goes with it: asked before it is removed.
+
+        The notes that cite it or name it, and the summaries of other papers
+        that do, will be left with links to a paper that is not there. Its own
+        summary, the reader's comments on it and what was drawn on it are part
+        of it, and go when it goes.
+        """
+        document = self.documents.get(document_id)
+        related = related_to_document(self.workspace, self.documents, self.references, document_id)
+        by_id = {paper.document_id: paper for paper in self.documents.list()}
+        summary = self.documents.summary_text(document_id)
+        try:
+            strokes = len(self.ink.read(document_id).strokes)
+        except WorkspaceError:
+            strokes = 0
+        extraction = document.extraction.get("status")
+        return {
+            "document_id": document_id,
+            "name": document.label or document.display_title,
+            "notes": related["notes"],
+            "summaries": [
+                {
+                    "document_id": item["document_id"],
+                    "name": by_id[item["document_id"]].label or by_id[item["document_id"]].display_title,
+                    "count": item["count"],
+                }
+                for item in related["mentioned_by"]
+                if item["document_id"] in by_id
+            ],
+            # Passages of it registered to be cited, whether or not anything cites them now.
+            "passages": sum(
+                1 for reference in self.references.all().values() if reference.document_id == document_id
+            ),
+            "has_summary": bool(without_comments(summary).strip()),
+            "comments": comments_in(summary),
+            "strokes": strokes,
+            # Being read, or summarized: it is not removed from under that.
+            "busy": (
+                "Its text is still being read. Remove it once that is done."
+                if extraction in ("pending", "running")
+                else None
+            ),
+        }
+
+    def remove_paper(self, document_id: str, *, origin: str = USER) -> dict[str, Any]:
+        """Take a paper out of the library, on the record, so that it can be put back.
+
+        What refers to it is left as it is: a note is the reader's, and is not
+        rewritten because a paper went. Its links then say that the paper is
+        gone. The passages cited from it are kept, marked as having lost their
+        source, and are found again if the paper is put back.
+        """
+        uses = self.paper_uses(document_id)
+        if uses["busy"]:
+            raise InvalidInput(uses["busy"])
+        kept_at = self.documents.delete(document_id)
+        marked = self.references.mark_missing(document_id)
+        change_id = self.tools.record_document_removal(
+            document_id,
+            origin=origin,
+            summary=f"Removed {uses['name']} from the library",
+            kept_at=kept_at,
+        )
+        self.announce_documents([document_id])
+        return {
+            "deleted": document_id,
+            "name": uses["name"],
+            "change_id": change_id,
+            "references_marked_missing": marked,
+            "uses": uses,
+        }
+
+    def restore_paper(self, document_id: str, kept_at: str | None = None) -> dict[str, Any]:
+        """Put back a paper that was removed, with the passages cited from it."""
+        document = self.documents.restore(document_id, kept_at)
+        found = self.references.mark_found(document_id)
+        self.announce_documents([document_id])
+        return {"document_id": document.document_id, "references_found": found}
 
     # ------------------------------------------------------------ downloads
 

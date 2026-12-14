@@ -404,10 +404,40 @@ class DocumentStore:
 
     def next_id(self) -> str:
         with self._lock:
+            # A paper taken out of the library keeps its ID: notes still name
+            # it, and passages cited from it still say where they were. Given
+            # to the next paper added, those would all point at that one.
+            gone = self.removed()
             index = 1
-            while (self._workspace.documents_dir / f"doc-{index:03d}").exists():
+            while (
+                self._workspace.documents_dir / f"doc-{index:03d}"
+            ).exists() or f"doc-{index:03d}" in gone:
                 index += 1
             return f"doc-{index:03d}"
+
+    def removed(self) -> dict[str, dict[str, Any]]:
+        """The papers taken out of the library, by ID: what each was, and when it went.
+
+        Kept in the project, and so carried with it to its other machines: an
+        ID is not given again anywhere, and a link to a paper that is gone can
+        say what it was.
+        """
+        path = self._workspace.removed_file
+        if not path.is_file():
+            return {}
+        try:
+            listed = json.loads(path.read_text("utf-8")).get("documents")
+        except (json.JSONDecodeError, AttributeError) as exc:
+            log.warning("Could not read %s: %s", path, exc)
+            return {}
+        return listed if isinstance(listed, dict) else {}
+
+    def _write_removed(self, listed: dict[str, dict[str, Any]]) -> None:
+        atomic_write_text(
+            self._workspace.removed_file,
+            json.dumps({"documents": dict(sorted(listed.items()))}, indent=2, ensure_ascii=False)
+            + "\n",
+        )
 
     # ------------------------------------------------------------- ingestion
 
@@ -465,16 +495,67 @@ class DocumentStore:
             )
             return self.save(document), False
 
-    def delete(self, document_id: str) -> None:
+    def delete(self, document_id: str) -> str:
+        """Take a paper out of the library. Says where what it was is kept.
+
+        Everything of it — the PDF, its text, its summary, what was drawn on
+        it — is moved aside, whole, under the project's history, from where
+        `restore` puts it back. Its ID is written down as used, and is not
+        given to another paper.
+        """
+        import shutil
+
+        document = self.get(document_id)
+        directory = self._workspace.resolve_inside(self.dir_for(document_id))
+        with self._lock:
+            trash = self._workspace.history_dir / f"deleted-{utcnow().replace(':', '')}-{document_id}"
+            trash.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(directory), str(trash))
+            listed = self.removed()
+            listed[document_id] = {
+                "name": document.label or document.display_title,
+                "title": document.display_title,
+                "sha256": document.sha256,
+                "removed_at": utcnow(),
+            }
+            self._write_removed(listed)
+        self._extraction_cache.pop(document_id, None)
+        self._unindex(document_id)
+        return str(trash.relative_to(self._workspace.root))
+
+    def restore(self, document_id: str, kept_at: str | None = None) -> Document:
+        """Put back a paper that was taken out, as it was when it went.
+
+        From where it was moved aside — on this machine: what is kept aside is
+        not carried with the project. Refused if there is nothing kept of it
+        here, or if something is where it would go back to.
+        """
         import shutil
 
         directory = self._workspace.resolve_inside(self.dir_for(document_id))
-        if not directory.is_dir():
-            raise NotFound(f"No document {document_id!r}.", document_id=document_id)
-        trash = self._workspace.history_dir / f"deleted-{utcnow().replace(':', '')}-{document_id}"
-        shutil.move(str(directory), str(trash))
+        if directory.exists():
+            raise InvalidInput(f"There is a paper {document_id} in the library already.")
+        history = self._workspace.history_dir
+        kept = (
+            [self._workspace.resolve_inside(kept_at)]
+            if kept_at
+            else sorted(history.glob(f"deleted-*-{document_id}"), reverse=True)
+        )
+        trash = next((path for path in kept if (path / "metadata.json").is_file()), None)
+        if trash is None:
+            raise NotFound(
+                "What was kept of that paper is not on this machine any more, so it "
+                "cannot be put back from here. Add its PDF again instead.",
+                document_id=document_id,
+            )
+        with self._lock:
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(trash), str(directory))
+            listed = self.removed()
+            if listed.pop(document_id, None) is not None:
+                self._write_removed(listed)
         self._extraction_cache.pop(document_id, None)
-        self._unindex(document_id)
+        return self.get(document_id)
 
     # ------------------------------------------------------------ extraction
 

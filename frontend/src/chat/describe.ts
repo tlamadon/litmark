@@ -227,6 +227,32 @@ export function describeTool(entry: ToolEntry, names: Names): Activity {
         open: documentId ? { kind: 'summary', documentId } : undefined,
       }
 
+    case 'read_sources': {
+      // The passages that citations in a note or a summary are to.
+      const ids = (Array.isArray(input.reference_ids) ? input.reference_ids : [])
+        .map((id) => text(id).replace(/^source:/, ''))
+        .filter(Boolean)
+      const sources = Array.isArray(result?.sources) ? (result.sources as Record<string, unknown>[]) : []
+      const only = ids.length === 1 ? sources[0] : undefined
+      const page = Number(only?.page_number)
+      const where = only
+        ? [names.document(text(only.document_id)), Number.isFinite(page) ? `p. ${page}` : '']
+            .filter(Boolean)
+            .join(', ')
+        : ''
+      const quote = text(only?.quote)
+      return {
+        ...base,
+        verb: 'read',
+        target:
+          ids.length === 1
+            ? `the passage cited${where ? ` in ${where}` : ''}${quote ? ` — “${shorten(quote, 70)}”` : ''}`
+            : `${ids.length} cited passages`,
+        // The first of them, where it is in its paper.
+        open: ids[0] ? { kind: 'reference', referenceId: ids[0] } : undefined,
+      }
+    }
+
     case 'resolve_source': {
       const page = Number(input.page_number)
       const quote = text(result?.quote) || text(input.quote)

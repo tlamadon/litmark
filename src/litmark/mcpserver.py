@@ -57,6 +57,7 @@ READ_ONLY = {
     "list_sections",
     "recall",
     "read_pages",
+    "read_sources",
     "list_notes",
     "read_note",
     "read_summary",
@@ -95,6 +96,12 @@ Learning from earlier work
 - `search_documents` answers with whole passages, which can be quoted from as
   they stand; `list_sections` gives a paper's headings and their pages, to go
   straight to the part a question is about.
+- Notes and summaries cite papers with links, `[Theorem 2, p. 21](source:ref-012)`.
+  The link is all you see of the passage: `read_sources` gives the passage
+  itself for each reference ID — the paper, the page, the quotation as the
+  paper writes it, and the text around it. `recall` returns the first few with
+  what it finds (`sources`). When a passage is what answers the user, show it
+  to them as a quotation with the paper and the page, not a paraphrase of it.
 
 Setting something down
 - `append_note` adds to the end of a note without reading or disturbing the

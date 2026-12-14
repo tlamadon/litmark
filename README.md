@@ -408,6 +408,14 @@ memory:
 - **Learning from earlier work.** `recall` searches notes, summaries and the
   papers' text in one call; `read_note`, `read_summary` and `read_pages` then
   give what it points to in full.
+- **The passages behind the citations.** A note or a summary cites a paper
+  with a link, `[Theorem 2, p. 21](source:ref-012)`: in Litmark a click lands
+  on the passage, but a session reading the note as text has only the link.
+  `read_sources` gives the passage for each such link — the paper, the page,
+  the quotation as the paper writes it, and the text just before and after —
+  so the session can show you what the paper says there, in its own chat,
+  rather than paraphrase it. `recall` brings the first few along with what it
+  finds.
 - **Setting something down.** `append_note` adds to the end of a note without
   reading or disturbing the rest, creating the note if need be. `write_note`
   and `patch_note` revise, under the same version check as every other edit.
@@ -702,6 +710,7 @@ A script can still send the password as HTTP Basic (`curl -u any:$PASSWORD`).
 | `skills/summary.md` | How papers are summarized, as learned from you. Absent until something has been. |
 | `references.json` | Versioned source registry. |
 | `references.bib` | Generated BibTeX bibliography of the imported documents. |
+| `removed.json` | The papers taken out of the library — what each was, and when it went — so that an ID is never given to another paper. Written at the first removal. |
 | `.gitignore` | Written when the project is a repository: keeps `.research/`, extracted text, and stored PDFs out of git. |
 | `.research/state.sqlite` | Conversations, events, jobs, run state, change log. |
 | `.research/index.sqlite` | The papers' text in passages and their sections, for search. Worked out from the extracted text; made again if it is deleted. |
@@ -882,6 +891,32 @@ brings the note back — unless a note of that name has been written since,
 which is not written over. The agent and sessions elsewhere can delete a note
 too (`delete_note`, `litmark delete`), on the same record and with the same
 undo.
+
+### Removing a paper
+
+**Remove from library**, in the panel beside an open paper, takes the paper
+out. Before anything is removed it looks up, and says, what refers to the
+paper: the notes that cite it or name it, the summaries of other papers that
+name it, and the other workspaces it is open in. It also says what is the
+paper's own and goes with it: its summary, your comments on it, what you drew
+on it. Then it is yours to confirm.
+
+- **What refers to it is left as it is.** A note is yours, and is not
+  rewritten because a paper went. Its links to the paper, and to passages in
+  it, then say that the paper is gone.
+- **It can be put back.** The paper is moved aside whole — PDF, text, summary,
+  comments, ink — and the removal is listed under *Recent edits*, where
+  **Undo** brings it back as it was, with its cited passages where they were.
+  What is kept aside is on this machine (`.research/history/`), so the undo is
+  from the machine it was removed on.
+- **Its ID is not given to another paper.** Removed papers are listed in
+  `removed.json`, which travels with the project, so a paper added later never
+  takes the place of one that notes still name.
+- A paper whose text is still being read is not removed until that is done; a
+  summary being written of it is stopped.
+
+Only you can do this, from the page: the agent and sessions elsewhere are
+given no tool for it.
 
 ## How the papers are searched
 

@@ -28,6 +28,9 @@ Citations
   `[Assumption 2, p. 12](source:ref-001)`.
 - Reference IDs come only from `resolve_source`. Never invent an ID, a page
   coordinate, or a quotation you have not read in the extracted page text.
+- A note or a summary you read cites passages the same way. `read_sources` gives
+  what such a link cites: the quotation as the paper writes it, and the text
+  around it. Use it before relying on a citation you did not make yourself.
 - If `resolve_source` reports `ambiguous` or `not_found`, do not force it. Supply
   surrounding text to disambiguate, quote a passage you can actually locate, or use
   a clearly labelled page-only citation.

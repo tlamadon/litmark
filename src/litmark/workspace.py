@@ -28,6 +28,7 @@ DOCUMENTS_DIR = "documents"
 NOTES_DIR = "notes"
 AUTHORS_DIR = "authors"
 REFERENCES_FILE = "references.json"
+REMOVED_FILE = "removed.json"
 BIBLIOGRAPHY_FILE = "references.bib"
 STATE_DIR = ".research"
 HISTORY_DIR = f"{STATE_DIR}/history"
@@ -147,6 +148,11 @@ class Workspace:
     @property
     def references_file(self) -> Path:
         return self.root / REFERENCES_FILE
+
+    @property
+    def removed_file(self) -> Path:
+        """The papers taken out of the library: kept, so their IDs are not given again."""
+        return self.root / REMOVED_FILE
 
     @property
     def bibliography_file(self) -> Path:
