@@ -98,6 +98,7 @@ import {
   conversationsOf,
   conversationToShow,
   HOME_ADDRESS,
+  LIBRARY_ADDRESS,
   opened,
   readView,
   sessionInAddress,
@@ -106,7 +107,7 @@ import {
   workspaceInAddress,
   type SessionView,
 } from './Sessions'
-import type { HomeLists } from './homeSearch'
+import { offeredFor, type HomeLists } from './homeSearch'
 import { inDays, signInEnds } from './setupItems'
 import { SummaryNotice } from './SummaryNotice'
 import { Settings } from './Settings'
@@ -300,6 +301,14 @@ export function App() {
   // With no workspace on screen: whether it is the settings that are, at
   // their own address, and not the page of workspaces.
   const [settings, setSettings] = useState(() => window.location.pathname === SETTINGS_ADDRESS)
+  // Or the library, at its own: every paper and note to look through, in no
+  // workspace. What is looked at there is over it — a paper, a note, and
+  // whatever their links lead on to — and work on it is begun in a workspace.
+  const [atLibrary, setAtLibrary] = useState(() => window.location.pathname === LIBRARY_ADDRESS)
+  const [looks, setLooks] = useState<readonly Peek[]>([])
+  const [lookTick, setLookTick] = useState(0)
+  // Whether the workspaces it could be opened in are being offered.
+  const [placing, setPlacing] = useState(false)
   // Something to open in the workspace being gone to, asked for from the page
   // of workspaces: opened once that workspace is on screen (see `openFromHome`).
   const pendingOpen = useRef<
@@ -742,6 +751,8 @@ export function App() {
         if (answered) setPhoneTab('chat')
         else setPhoneTab(phoneTabs.current.get(id) ?? null)
         setSettings(false)
+        setAtLibrary(false)
+        setLooks([])
         setWorkspaceId(id)
         workspaceRef.current = id
         const view = stateRef.current
@@ -785,6 +796,8 @@ export function App() {
       if (leaving) phoneTabs.current.set(leaving, phoneTabRef.current)
       restoredFor.current = null
       setSettings(false)
+      setAtLibrary(false)
+      setLooks([])
       setWorkspaceId(null)
       workspaceRef.current = null
       setConversationId(null)
@@ -835,7 +848,11 @@ export function App() {
       if (wanted && (opening || !addressed)) pendingOpen.current = { kind: 'paper', id: wanted }
       if (opening) {
         openWorkspace(opening, 'replace', viaOld?.conversation_id ?? null)
-      } else if (known.length === 0 || (wanted && !addressed)) {
+      } else if (
+        // Not for someone who came to look through the library: that is in no workspace.
+        (known.length === 0 && window.location.pathname !== LIBRARY_ADDRESS) ||
+        (wanted && !addressed)
+      ) {
         // A project nobody has worked in yet: there is nothing to list, so
         // the first workspace is made, and the window is in it. So too for a
         // paper asked to be opened in a new workspace.
@@ -853,7 +870,8 @@ export function App() {
         }
       } else if (
         window.location.pathname !== HOME_ADDRESS &&
-        window.location.pathname !== SETTINGS_ADDRESS
+        window.location.pathname !== SETTINGS_ADDRESS &&
+        window.location.pathname !== LIBRARY_ADDRESS
       ) {
         // An address that names nothing any more: the page of workspaces.
         window.history.replaceState(null, '', HOME_ADDRESS)
@@ -1389,11 +1407,32 @@ export function App() {
   /** The settings: a page of their own, in no workspace. */
   const goSettings = useCallback((): void => {
     if (workspaceRef.current) goHome('keep')
+    setAtLibrary(false)
+    setLooks([])
     setSettings(true)
     if (window.location.pathname !== SETTINGS_ADDRESS) {
       window.history.pushState(null, '', SETTINGS_ADDRESS)
     }
   }, [goHome])
+
+  /** The library by itself: a page of its own, in no workspace. */
+  const goLibrary = useCallback((): void => {
+    if (workspaceRef.current) goHome('keep')
+    setSettings(false)
+    setAtLibrary(true)
+    if (window.location.pathname !== LIBRARY_ADDRESS) {
+      window.history.pushState(null, '', LIBRARY_ADDRESS)
+    }
+  }, [goHome])
+
+  /** Look at something there: over the library, which stays where it is under it. */
+  const lookAt = useCallback((next: Peek, from: 'library' | 'link' = 'link'): void => {
+    // Chosen from the library, it is looked at by itself; come to by a link
+    // in what is being looked at, it can be stepped back from.
+    setLooks((stack) => (from === 'library' ? [next] : peeked(stack, next)))
+    setLookTick((tick) => tick + 1)
+    setPlacing(false)
+  }, [])
 
   /**
    * Keep what the reader said of a passage of a paper. It goes into the
@@ -1849,10 +1888,21 @@ export function App() {
       // The settings have an address too, and are in no workspace.
       if (window.location.pathname === SETTINGS_ADDRESS) {
         if (workspaceRef.current) goHome('keep')
+        setAtLibrary(false)
+        setLooks([])
         setSettings(true)
         return
       }
+      // So has the library.
+      if (window.location.pathname === LIBRARY_ADDRESS) {
+        if (workspaceRef.current) goHome('keep')
+        setSettings(false)
+        setAtLibrary(true)
+        return
+      }
       setSettings(false)
+      setAtLibrary(false)
+      setLooks([])
       const id = workspaceInAddress(window.location.pathname)
       if (id === workspaceRef.current) return
       if (id && workspacesRef.current.some((w) => w.workspace_id === id)) openWorkspace(id, 'keep')
@@ -2565,10 +2615,12 @@ export function App() {
   }
   const peekPaper = peek?.kind === 'paper' ? paperOf(peek.documentId) : undefined
 
-  const sidebar = (
+  // Beside what is open in a workspace, or beside the library — in a
+  // workspace or by itself — where it is what the papers are narrowed by.
+  const sidebarOf = (beside: boolean) => (
     <Sidebar
       onCollapse={() => (aboutFor !== null ? setAboutFor(null) : setShowSidebar(false))}
-      library={inLibrary}
+      library={beside}
       documents={state.documents}
       notes={state.notes}
       authors={state.authors ?? []}
@@ -2624,6 +2676,7 @@ export function App() {
       onLoadChanges={async () => setChanges((await api.changes()).changes)}
     />
   )
+  const sidebar = sidebarOf(inLibrary)
 
   // At the side of a wide window: what the session is working with, and
   // where the reader is in it.
@@ -2667,11 +2720,230 @@ export function App() {
       Boolean(sync.storage.error) ||
       Boolean(sync.storage.problem))
 
+  /**
+   * The library by itself, in no workspace: every paper and note to look
+   * through, narrowed by tag and found by what they say, as in a workspace.
+   * What is chosen is looked at over it — the paper's pages, the note as it
+   * reads — and is not opened: work on it, and anything asked of the agent,
+   * is begun in a workspace, which the look offers the way into.
+   */
+  const libraryPage = () => {
+    const look = looks[looks.length - 1] ?? null
+    const lookPaper = look?.kind === 'paper' ? paperOf(look.documentId) : undefined
+    const reference = look?.kind === 'paper' ? look.reference : null
+    // What it is, as the page of workspaces opens things: a paper, a note, the skill.
+    const what: NonNullable<typeof pendingOpen.current> | null =
+      look?.kind === 'paper'
+        ? { kind: 'paper', id: look.documentId }
+        : look?.kind === 'text'
+          ? look.target.kind === 'note'
+            ? { kind: 'note', id: look.target.noteId }
+            : look.target.kind === 'summary'
+              ? { kind: 'paper', id: look.target.documentId }
+              : { kind: 'skill' }
+          : null
+    const offered =
+      what && what.kind !== 'skill'
+        ? offeredFor(homeLists.workspaces, what.kind === 'paper' ? 'papers' : 'notes', what.id)
+        : offeredFor(homeLists.workspaces, 'notes', '').slice(0, 1)
+    const openIn = (workspace: string | null): void => {
+      if (!what) return
+      setLooks([])
+      setPlacing(false)
+      openFromHome(what, workspace)
+    }
+    const lookAtSource = (referenceId: string): void => {
+      api.getReference(referenceId).then(
+        (found) => {
+          if (found.missing_source) {
+            setInsertNotice('The cited document is no longer in this project. The reference was kept.')
+            return
+          }
+          lookAt({ kind: 'paper', documentId: found.document_id, page: found.page_number, reference: found })
+        },
+        () => setInsertNotice('That citation could not be found.'),
+      )
+    }
+    return (
+      <>
+        <div class="body library-page">
+          {/* The tags to narrow it by, at its side; put away, a strip that brings them back. */}
+          {!widths.phone &&
+            (showSidebar ? (
+              sidebarOf(true)
+            ) : (
+              <button
+                type="button"
+                class="rail rail-left"
+                data-action="show-sidebar"
+                title="Show the tag filters"
+                onClick={() => setShowSidebar(true)}
+              >
+                <span class="rail-label">Tags</span>
+              </button>
+            ))}
+          <Library
+            title="Library"
+            lead={<HomeButton project={state.project.name} onPress={() => goHome()} />}
+            onFilters={widths.phone ? () => setAboutFor('library') : undefined}
+            documents={state.documents}
+            notes={state.notes}
+            authors={state.authors ?? []}
+            author={libraryAuthor}
+            onSelectAuthor={setLibraryAuthor}
+            onSaveAuthor={async (authorId, details) => {
+              await api.setAuthor(authorId, details)
+              await refreshState()
+            }}
+            onForgetAuthor={async (authorId) => {
+              try {
+                await api.forgetAuthor(authorId)
+              } catch (error) {
+                setInsertNotice(error instanceof Error ? error.message : 'That could not be done.')
+              }
+              await refreshState()
+            }}
+            tags={state.tags}
+            selectedTags={selectedTags}
+            onToggleTag={toggleTag}
+            onClearTags={() => setSelectedTags([])}
+            // Looked at, not opened: there is no workspace here to open it in.
+            onOpenPaper={(documentId) =>
+              lookAt({ kind: 'paper', documentId, page: 1, reference: null }, 'library')
+            }
+            onOpenNote={(noteId) =>
+              lookAt({ kind: 'text', target: { kind: 'note', noteId }, referenceId: null }, 'library')
+            }
+            onOpenSkill={() =>
+              lookAt({ kind: 'text', target: { kind: 'skill' }, referenceId: null }, 'library')
+            }
+            // A note is written in a workspace: a new one, with the note open in it.
+            onNewNote={() => {
+              api.createNote('Untitled note').then(
+                async (note) => {
+                  deletedNotes.current.delete(note.note_id)
+                  await refreshState()
+                  openFromHome({ kind: 'note', id: note.note_id }, null)
+                },
+                (error: unknown) =>
+                  setInsertNotice(
+                    error instanceof ApiError ? error.body.message : 'The note could not be made.',
+                  ),
+              )
+            }}
+            onDeleteNote={deleteNote}
+            onImport={(files, tags) => void importFiles(files, tags)}
+            onTagDocuments={(ids, add) => void changeTags(() => api.tagDocuments(ids, add))}
+            onSearchJump={(hit) =>
+              lookAt(
+                { kind: 'paper', documentId: hit.document_id, page: hit.page_number, reference: null },
+                'library',
+              )
+            }
+            onWriteBibliography={writeBibliography}
+          />
+        </div>
+        {widths.phone && aboutFor === 'library' && (
+          <AboutSheet label="Tags" onClose={() => setAboutFor(null)}>
+            {sidebarOf(true)}
+          </AboutSheet>
+        )}
+        {look && look.kind !== 'chat' && (
+          <PeekDialog
+            kind={look.kind}
+            title={
+              look.kind === 'text'
+                ? titleOf(look.target)
+                : (nameOf(lookPaper) ?? lookPaper?.display_title ?? 'A paper')
+            }
+            openLabel="Open in a workspace"
+            openTitle="Open it in a workspace: to work on it, and to ask the agent about it"
+            onBack={looks.length > 1 ? () => setLooks(steppedBack) : undefined}
+            // With nowhere to choose between, a new workspace is where it goes.
+            onOpen={() => (offered.length === 0 ? openIn(null) : setPlacing(!placing))}
+            onClose={() => {
+              setLooks([])
+              setPlacing(false)
+            }}
+          >
+            {placing && (
+              <div class="look-open" role="group" aria-label="Open it in a workspace">
+                <span class="look-open-head">Open it in</span>
+                {offered.map((place, index) => (
+                  <button
+                    key={place.id}
+                    type="button"
+                    class={index === 0 ? 'primary' : undefined}
+                    data-workspace={place.id}
+                    title={place.holds ? 'It is open there already' : 'Open it in this workspace'}
+                    onClick={() => openIn(place.id)}
+                  >
+                    {place.label}
+                    {place.holds && <span class="muted"> · open there</span>}
+                  </button>
+                ))}
+                <button type="button" data-workspace="new" onClick={() => openIn(null)}>
+                  A new workspace
+                </button>
+              </div>
+            )}
+            {look.kind === 'text' ? (
+              <PeekText
+                target={look.target}
+                referenceId={look.referenceId}
+                fileTick={fileTick}
+                // Its links lead on to further looks, each stepped back from.
+                onOpenSource={lookAtSource}
+                onOpenPaper={(documentId) =>
+                  lookAt({ kind: 'paper', documentId, page: 1, reference: null })
+                }
+                onOpenNote={(noteId) =>
+                  lookAt({ kind: 'text', target: { kind: 'note', noteId }, referenceId: null })
+                }
+              />
+            ) : lookPaper ? (
+              <PdfViewer
+                key={lookPaper.document_id}
+                document={lookPaper}
+                marks={
+                  reference && (reference.rects?.length ?? 0) > 0
+                    ? [
+                        {
+                          referenceId: reference.reference_id,
+                          pageNumber: reference.page_number,
+                          rects: reference.rects ?? [],
+                          tone: 'active',
+                          label: reference.quote
+                            ? `“${reference.quote.slice(0, 90)}”`
+                            : reference.reference_id,
+                        },
+                      ]
+                    : NO_MARKS
+                }
+                gotoPage={look.page}
+                gotoNonce={lookTick}
+                gotoAt={middleOf(reference)}
+                // Nothing is asked of a passage here: that is for a workspace.
+                onSelection={() => undefined}
+                inkNews={inkNews}
+              />
+            ) : (
+              <div class="peek-prose">
+                <p class="muted">That paper is no longer in this project.</p>
+              </div>
+            )}
+          </PeekDialog>
+        )}
+      </>
+    )
+  }
+
   // No workspace on screen: the page that lists them. It is where a window
   // starts, and where the way home from a workspace leads.
   if (workspaceId === null) {
+    // The library by itself is laid out on a phone as the library is in a workspace there.
     return (
-      <div class="shell at-home">
+      <div class={started && atLibrary && widths.phone ? 'shell at-home phone' : 'shell at-home'}>
         <header class="topbar home-top">
           <Brand />
           <span class="spacer" />
@@ -2710,8 +2982,11 @@ export function App() {
             version={<Version connected={connected} />}
             signOut={signOut || null}
           />
+        ) : started && atLibrary ? (
+          libraryPage()
         ) : started ? (
           <Home
+            onLibrary={goLibrary}
             project={state.project}
             workspaces={workspaces}
             facts={factsOf}

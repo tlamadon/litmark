@@ -241,8 +241,30 @@ title. A workspace found is gone to. A paper or a note found is opened where it
 is open already — its row says in which workspace — or in a new one, and where
 it is open already a new workspace is still a press away. **Enter** takes the
 first thing found; **Esc** clears the box. Beside the box is how many papers and
-notes the project has. It finds things by what they are called: what the papers
-say is searched from inside a workspace.
+notes the project has, which is also the way to the library by itself. The box
+finds things by what they are called: what the papers say is searched in the
+library.
+
+### The library, in no workspace
+
+**Library**, beside that box, opens the library as a page of its own
+(`/library`): every paper and note, with the tags to narrow them by at its
+side, the same search of what the papers say, the same import and tagging —
+and no workspace open, none made, and no agent beside it. It is for looking
+through what you have.
+
+A paper chosen there is **looked at**, not opened: its pages come up over half
+of the window, with the library still under the other half, and a press on the
+library puts it away. A note is looked at the same way, as it reads, and its
+links lead on to further looks that can be stepped back from. Nothing is
+written, and nothing is asked of the agent, from there.
+
+To work on what you are looking at, **Open in a workspace** offers where: the
+workspaces that have it open already first, then the ones worked in latest,
+and a new one. A press goes there with it open, and the agent is beside it as
+in any workspace. **New note** makes the note in a new workspace, since a
+note is written in one. The home button leads back to the page of workspaces;
+the library's address can be kept as a bookmark, or in a window of its own.
 
 ## Settings
 

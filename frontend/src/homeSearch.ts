@@ -127,3 +127,36 @@ export function searchHome(
     moreNotes: Math.max(0, notes.length - limit),
   }
 }
+
+/** A workspace something can be opened in, from where it is looked at in the library. */
+export interface Offered {
+  id: string
+  label: string
+  /** It is open there already. */
+  holds: boolean
+}
+
+/** How many workspaces are offered by name: the ones worked in latest. */
+export const OFFERED_LIMIT = 5
+
+/**
+ * The workspaces a paper or a note looked at in the library can be opened in:
+ * those not put away, in the order they are given — the latest used first —
+ * but for the ones that have it open already, which come before the rest. A
+ * new workspace is always offered beside them, and is not in this list.
+ */
+export function offeredFor(
+  workspaces: readonly WorkspaceEntry[],
+  kind: 'papers' | 'notes',
+  id: string,
+  limit: number = OFFERED_LIMIT,
+): Offered[] {
+  const offered = workspaces
+    .filter((workspace) => !workspace.closed)
+    .map((workspace) => ({
+      id: workspace.id,
+      label: workspace.label,
+      holds: workspace[kind].includes(id),
+    }))
+  return [...offered.filter((one) => one.holds), ...offered.filter((one) => !one.holds)].slice(0, limit)
+}

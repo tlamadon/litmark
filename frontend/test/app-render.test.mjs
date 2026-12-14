@@ -1215,7 +1215,8 @@ test('the library, what is open, and the panel about it', async (t) => {
   // On that page, over the cards, is a box to find something in. What is
   // typed narrows the workspaces, the papers and the notes together.
   const find = root.querySelector('.home [data-action="home-find"]')
-  assert.match(root.querySelector('.home .home-counts').textContent, /^\d+ papers? · \d+ notes?$/)
+  // How much there is to find, which is also the way to all of it: the library by itself.
+  assert.match(root.querySelector('.home .home-counts').textContent, /^Library · \d+ papers? · \d+ notes?$/)
   const foundIn = (kind) =>
     [...root.querySelectorAll(`.home-found [data-found="${kind}"] .found-row strong`)].map((n) => n.textContent)
   type(find, 'levinsohn')
@@ -1496,6 +1497,91 @@ test('a paper added from its page is opened from there, in a workspace or a new 
   await settle(400)
   assert.ok(!none.window.requests.includes('POST /api/workspaces'))
   assert.equal(none.window.location.pathname + none.window.location.search, '/')
+})
+
+test('the library is looked through by itself, and what is looked at is opened in a workspace', async (t) => {
+  const paper = { ...STATE.documents[0], label: 'Olley & Pakes (1996)' }
+  const other = { ...WORKSPACE, workspace_id: 'ws-2', title: 'Minimum wage', untitled: false, updated_at: '2026-01-02T00:00:00Z', view: { papers: ['doc-001'], documentId: 'doc-001' } }
+  const routes = new Map(ROUTES)
+  routes.set('/api/state', { ...STATE, documents: [paper], workspaces: [WORKSPACE, other] })
+  routes.set('/api/workspaces', { workspaces: [WORKSPACE, other] })
+  routes.set('/api/documents/doc-001/summary', { document_id: 'doc-001', text: null, revision: null, status: 'none', error: null, written: false, run: null, extraction_status: 'ok', extraction_quality: 'ok', extraction_warnings: [] })
+  routes.set('/api/related?paper', { notes: [], mentions: [], mentioned_by: [], same_tags: [] })
+  // Come to by its own address: the library, and no workspace made or opened for it.
+  const dom = buildDom({ routes, at: '/library' })
+  const { window } = dom
+  t.after(() => window.close())
+  const errors = []
+  window.addEventListener('error', (event) => errors.push(event.error ?? event.message))
+  window.addEventListener('unhandledrejection', (event) => errors.push(event.reason))
+  window.eval(readFileSync(join(here, 'bundle', 'app.mjs'), 'utf8'))
+  const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  await settle(300)
+  const root = window.document.getElementById('app')
+  const page = () => root.querySelector('.library-page')
+  assert.equal(window.location.pathname, '/library')
+  assert.ok(page()?.querySelector('.library'), 'the library is not on the page')
+  assert.equal(page().querySelector('.open-head h2').textContent, 'Library')
+  assert.equal(root.querySelector('.home'), null)
+  assert.ok(!window.requests.includes('POST /api/workspaces'), 'a workspace was made for looking through the library')
+  assert.equal(root.querySelector('.composer'), null, 'there is an agent to ask, in no workspace')
+
+  // ---- a paper chosen there is looked at, over the library: not opened, and in no workspace.
+  click(page().querySelector('.card.paper .card-open'))
+  await settle(300)
+  const look = () => root.querySelector('.peek')
+  assert.ok(look()?.classList.contains('peek-paper'), 'the paper is not looked at')
+  assert.equal(look().querySelector('.peek-title').textContent, 'Olley & Pakes (1996)')
+  assert.equal(window.location.pathname, '/library')
+  assert.ok(page().querySelector('.library'), 'the library is gone from under it')
+
+  // ---- to work on it is to open it in a workspace: where it is open already first, and a new one.
+  const openIt = look().querySelector('.peek-open')
+  assert.equal(openIt.textContent, 'Open in a workspace')
+  assert.equal(look().querySelector('.look-open'), null)
+  click(openIt)
+  await settle(100)
+  assert.deepEqual(
+    [...look().querySelectorAll('.look-open button')].map((button) => [button.dataset.workspace, button.textContent]),
+    [
+      ['ws-2', 'Minimum wage · open there'],
+      ['ws-1', 'What does the paper assume?'],
+      ['new', 'A new workspace'],
+    ],
+  )
+  click(look().querySelector('.look-open [data-workspace="ws-1"]'))
+  await settle(500)
+  assert.equal(window.location.pathname, '/w/ws-1')
+  assert.equal(look(), null)
+  assert.equal(page(), null)
+  assert.equal(root.querySelector('aside.source .pdf-title')?.textContent, 'Olley & Pakes (1996)')
+  assert.ok(root.querySelector('.composer'), 'the workspace has no agent to ask')
+  assert.ok(!window.requests.includes('POST /api/workspaces'), 'a workspace was made unasked')
+
+  // ---- from the page of workspaces the library is a press away, and home is one back.
+  click(root.querySelector('[data-action="home"]'))
+  await settle(300)
+  assert.equal(window.location.pathname, '/')
+  click(root.querySelector('.home [data-action="library"]'))
+  await settle(300)
+  assert.equal(window.location.pathname, '/library')
+  assert.ok(page()?.querySelector('.library'))
+  assert.equal(look(), null, 'what was looked at before is still over it')
+  // A note is looked at the same way, as it reads.
+  click(page().querySelector('[data-show="notes"]'))
+  await settle(100)
+  click(page().querySelector('.card.note .card-open'))
+  await settle(300)
+  assert.ok(look()?.classList.contains('peek-text'), 'the note is not looked at')
+  click(look().querySelector('[aria-label="Close"], .peek-head .ghost.icon:last-child'))
+  await settle(100)
+  assert.equal(look(), null)
+  click(page().querySelector('[data-action="home"]'))
+  await settle(300)
+  assert.equal(window.location.pathname, '/')
+  assert.ok(root.querySelector('.home'))
+  assert.deepEqual(errors, [], `runtime errors: ${errors.map((e) => e?.stack ?? e).join('\n')}`)
 })
 
 test('a paper is removed from the library once what refers to it has been said', async (t) => {

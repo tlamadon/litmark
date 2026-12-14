@@ -6023,6 +6023,69 @@ button.import.filters.on {
   background: var(--bg);
 }
 
+/* The way from it to the library by itself: how much there is, as a link. */
+.home-library {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.home-library:hover {
+  border-bottom-color: var(--accent);
+}
+
+/* The library by itself, in no workspace: its head has the way home in it. */
+.library-page .open-head {
+  justify-content: flex-start;
+  gap: 0.5rem;
+}
+
+/* What is looked at there is opened in a workspace: the ones offered, over it. */
+.look-open {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--accent-soft);
+  font-size: 0.88rem;
+}
+
+.look-open-head {
+  font-weight: 550;
+  margin-right: 0.2rem;
+}
+
+.look-open button {
+  max-width: 100%;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.look-open button:hover {
+  border-color: var(--accent);
+}
+
+.look-open button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--panel);
+  font-weight: 550;
+}
+
+.look-open button.primary .muted {
+  color: inherit;
+  opacity: 0.85;
+}
+
 .home {
   flex: 1;
   min-height: 0;

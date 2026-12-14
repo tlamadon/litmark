@@ -29,6 +29,8 @@ export interface PeekDialogProps {
   onOpen: () => void
   /** What going there is called: "Open the paper", "Open the chat". */
   openLabel: string
+  /** What going there does, where it is not to take the place of what is being read. */
+  openTitle?: string
   /** Put it away, and whatever it was come to from with it. */
   onClose: () => void
   children: ComponentChildren
@@ -84,7 +86,7 @@ export function PeekDialog(props: PeekDialogProps) {
             type="button"
             class="peek-open"
             data-action="peek-open"
-            title={`${props.openLabel}, in place of what is being read`}
+            title={props.openTitle ?? `${props.openLabel}, in place of what is being read`}
             onClick={props.onOpen}
           >
             {props.openLabel}

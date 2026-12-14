@@ -200,6 +200,12 @@ export const HOME_ADDRESS = '/'
 /** The page of what there is to set up around the project. */
 export const SETTINGS_ADDRESS = '/settings'
 
+/**
+ * The library by itself, in no workspace: every paper and note, to look
+ * through, and to look at. Work on one is begun from there, in a workspace.
+ */
+export const LIBRARY_ADDRESS = '/library'
+
 /** The conversations had in a workspace, in the order they are given: the latest used first. */
 export function conversationsOf(
   conversations: readonly ConversationSummary[],

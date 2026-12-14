@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { HOME_LIMIT, searchHome, wordsOf } from './bundle/homeSearch.mjs'
+import { HOME_LIMIT, offeredFor, searchHome, wordsOf } from './bundle/homeSearch.mjs'
 
 const paper = (id, name, title, over = {}) => ({
   id, name, title, authors: null, year: null, tags: [], filename: `${id}.pdf`, ...over,
@@ -89,4 +89,25 @@ test('past the first few, how many more there are is said', () => {
   assert.equal(found.papers.length, HOME_LIMIT)
   assert.equal(found.morePapers, 5)
   assert.equal(found.moreNotes, 0)
+})
+
+test('what is looked at in the library is offered the workspaces to open it in', () => {
+  // Those not put away, as they are given, but for the ones that have it open already.
+  assert.deepEqual(offeredFor(LISTS.workspaces, 'papers', 'doc-011'), [
+    { id: 'ws-2', label: 'Job market 2026', holds: true },
+    { id: 'ws-1', label: 'Production functions', holds: false },
+  ])
+  assert.deepEqual(offeredFor(LISTS.workspaces, 'papers', 'doc-002').map((one) => [one.id, one.holds]), [
+    ['ws-1', true],
+    ['ws-2', true],
+  ])
+  // One open only in a workspace put away is not said to be open anywhere.
+  assert.deepEqual(offeredFor(LISTS.workspaces, 'papers', 'doc-003').map((one) => one.holds), [false, false])
+  assert.deepEqual(offeredFor(LISTS.workspaces, 'notes', 'review').map((one) => [one.id, one.holds]), [
+    ['ws-1', true],
+    ['ws-2', false],
+  ])
+  // No more than a few by name; with no workspace, none — a new one is what is left.
+  assert.equal(offeredFor(LISTS.workspaces, 'papers', 'doc-020', 1).length, 1)
+  assert.deepEqual(offeredFor([], 'papers', 'doc-020'), [])
 })

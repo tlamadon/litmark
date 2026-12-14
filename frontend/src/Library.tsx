@@ -8,6 +8,7 @@
  * so looking something up here is not leaving what was being read.
  */
 
+import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import {
@@ -71,6 +72,13 @@ export interface LibraryProps {
    * from, not somewhere to be. Left out where nothing is behind it.
    */
   onCancel?: () => void
+  /**
+   * What it is called where it is somewhere to be, and not somewhere to pick
+   * from: the library as a page of its own. Left out, "Open a paper or a note".
+   */
+  title?: string
+  /** What stands before that name: the way back, where there is one. */
+  lead?: ComponentChildren
 }
 
 type Order = 'added' | 'author' | 'year' | 'title'
@@ -254,7 +262,12 @@ export function Library(props: LibraryProps) {
       }}
     >
       <div class="open-head">
-        <h2>{showing === 'authors' && !searchingAll ? 'Authors' : 'Open a paper or a note'}</h2>
+        {props.lead}
+        <h2>
+          {showing === 'authors' && !searchingAll
+            ? 'Authors'
+            : (props.title ?? 'Open a paper or a note')}
+        </h2>
         {props.onCancel && (
           <button
             type="button"

@@ -21,7 +21,7 @@ import { ago } from './chat/ConversationMenu'
 import { searchHome, type Found, type HomeFound, type HomeLists } from './homeSearch'
 import { touchFirst } from './touch'
 import type { ChatSign } from './phonePanes'
-import { addressOf, SessionName } from './Sessions'
+import { addressOf, LIBRARY_ADDRESS, SessionName } from './Sessions'
 
 export interface WorkspaceFacts {
   /** What it goes by: its name, or failing one, what is asked or open in it. */
@@ -50,6 +50,8 @@ export interface HomeProps {
   onDelete: (id: string) => Promise<void>
   /** What there is to find from here: the workspaces, the papers and the notes, by what they are called. */
   lists: HomeLists
+  /** Go to the library by itself: every paper and note, to look through in no workspace. */
+  onLibrary: () => void
   /** Open a paper or a note: in the workspace named, or in a new one. */
   onOpenPaper: (documentId: string, workspaceId: string | null) => void
   onOpenNote: (noteId: string, workspaceId: string | null) => void
@@ -128,10 +130,21 @@ export function Home(props: HomeProps) {
             }
           }}
         />
-        <span class="muted home-counts">
-          {count(props.lists.papers.length, 'paper', 'papers')} ·{' '}
+        {/* How much there is, and the way to all of it: the library, in no workspace. */}
+        <a
+          class="home-counts home-library"
+          href={LIBRARY_ADDRESS}
+          data-action="library"
+          title="Look through every paper and note, without opening a workspace"
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+            event.preventDefault()
+            props.onLibrary()
+          }}
+        >
+          Library · {count(props.lists.papers.length, 'paper', 'papers')} ·{' '}
           {count(props.lists.notes.length, 'note', 'notes')}
-        </span>
+        </a>
       </div>
 
       {found ? (
