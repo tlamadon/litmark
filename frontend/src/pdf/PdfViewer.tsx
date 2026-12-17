@@ -45,6 +45,7 @@ import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
 import { newStrokeId, type InkTool, type Stroke } from './ink'
 import { BarIcon, BarTitle } from '../PaneHead'
 import { InkLayer, type InkMode } from './InkLayer'
+import { TwoFingerTap } from './twoFingerTap'
 import { linkAt, linksOf, pointOf, type LinkAnnotation, type PageLink } from './links'
 import { Overview } from './Overview'
 import { markOfRange, runsOf } from './textMark'
@@ -802,6 +803,14 @@ export function PdfViewer(props: PdfViewerProps) {
     setTool(drawingTool)
   }
 
+  // The eraser taken up, or put down again for what was drawn with before it:
+  // by a key, and by a tap with two fingers of the hand that holds no pen.
+  const drawingNow = useRef(drawingTool)
+  drawingNow.current = drawingTool
+  const swapEraser = useCallback((): void => {
+    setTool((now) => (now === 'eraser' ? drawingNow.current : 'eraser'))
+  }, [])
+
   const reportSelection = useRef(props.onSelection)
   reportSelection.current = props.onSelection
   useEffect(() => {
@@ -824,6 +833,11 @@ export function PdfViewer(props: PdfViewerProps) {
         setInking(false)
         return
       }
+      if (event.key.toLowerCase() === 'e' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (!event.repeat) swapEraser()
+        event.preventDefault()
+        return
+      }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
       const key = event.key.toLowerCase()
       if (key === 'z' && !event.shiftKey) ink.undo()
@@ -832,8 +846,36 @@ export function PdfViewer(props: PdfViewerProps) {
       event.preventDefault()
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [inking, ink.undo, ink.redo])
+
+    // Fingers on the paper, which the pen's layer leaves to scroll and pinch:
+    // watched from above it, and only watched.
+    const root = scroller.current
+    const fingers = new TwoFingerTap()
+    const touch = (event: PointerEvent): boolean => event.pointerType === 'touch'
+    const onDown = (event: PointerEvent): void => {
+      if (touch(event)) fingers.down(event.pointerId, event.clientX, event.clientY, event.timeStamp)
+    }
+    const onMove = (event: PointerEvent): void => {
+      if (touch(event)) fingers.move(event.pointerId, event.clientX, event.clientY)
+    }
+    const onUp = (event: PointerEvent): void => {
+      if (touch(event) && fingers.up(event.pointerId, event.timeStamp)) swapEraser()
+    }
+    const onCancel = (event: PointerEvent): void => {
+      if (touch(event)) fingers.cancel(event.pointerId)
+    }
+    root?.addEventListener('pointerdown', onDown, true)
+    root?.addEventListener('pointermove', onMove, true)
+    root?.addEventListener('pointerup', onUp, true)
+    root?.addEventListener('pointercancel', onCancel, true)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      root?.removeEventListener('pointerdown', onDown, true)
+      root?.removeEventListener('pointermove', onMove, true)
+      root?.removeEventListener('pointerup', onUp, true)
+      root?.removeEventListener('pointercancel', onCancel, true)
+    }
+  }, [inking, ink.undo, ink.redo, swapEraser])
 
   // Another paper is opened with the pen away, whatever it was on the last.
   useEffect(() => setInking(false), [props.document.document_id])
@@ -1621,7 +1663,7 @@ const TOOL_TITLES: Record<InkMode, string> = {
   pen: 'Pen',
   highlighter: 'Highlighter',
   text: 'Text highlighter: drag over words to mark them',
-  eraser: 'Eraser: rub out whole strokes and marks',
+  eraser: 'Eraser: rub out whole strokes and marks. E, or a tap with two fingers, takes it up and puts it down.',
 }
 
 const INK_ICONS: Record<InkMode, string> = {
