@@ -2485,6 +2485,13 @@ button.tag:hover {
   box-shadow: inset 0 -2px 0 var(--ink);
 }
 
+/* The arrow that goes round is drawn small in most faces: made the size of
+   the tools beside it. */
+.ink-bar [data-action='turn-page'] {
+  font-size: 1.45em;
+  line-height: 1;
+}
+
 .ink-bar .swatches {
   display: inline-flex;
   flex: none;

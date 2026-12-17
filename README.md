@@ -1211,7 +1211,7 @@ after it is by then the one most in view.
   project is not written to.
 - **Several at once, from the overview.** A paper with many tables set
   across the page is put right before it is read: open the overview of its
-  pages, press **Select**, press the pages — or **All** — and **⟳ Turn** turns
+  pages, press **Select**, press the pages — or **All** — and **⟳ Rotate** turns
   them together, a quarter at each press. **Done**, or **Esc**, goes back to
   a press on a page going to it. The small pages are shown as they are read.
 

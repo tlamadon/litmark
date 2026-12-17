@@ -140,12 +140,12 @@ export function Overview(props: OverviewProps) {
       }}
     >
       {props.onTurn && (
-        <div class="pdf-overview-bar" role="toolbar" aria-label="Turn pages">
+        <div class="pdf-overview-bar" role="toolbar" aria-label="Rotate pages">
           {selecting ? (
             <>
               <span class="count" role="status">
                 {picked.size === 0
-                  ? 'Press the pages to turn'
+                  ? 'Press the pages to rotate'
                   : `${picked.size} page${picked.size === 1 ? '' : 's'}`}
               </span>
               <button
@@ -167,9 +167,9 @@ export function Overview(props: OverviewProps) {
                 data-action="overview-turn"
                 disabled={picked.size === 0}
                 onClick={() => props.onTurn?.([...picked].sort((a, b) => a - b))}
-                title="Turn the pages picked out a quarter clockwise"
+                title="Rotate the pages picked out a quarter clockwise"
               >
-                ⟳ Turn
+                ⟳ Rotate
               </button>
               <button type="button" data-action="overview-done" onClick={stopSelecting}>
                 Done

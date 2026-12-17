@@ -1228,8 +1228,8 @@ export function PdfViewer(props: PdfViewerProps) {
               setTurning(turning ?? currentPage)
               ink.turn(turning ?? currentPage)
             }}
-            title={`Turn page ${turning ?? currentPage} a quarter clockwise`}
-            aria-label={`Turn page ${turning ?? currentPage} a quarter clockwise`}
+            title={`Rotate page ${turning ?? currentPage} a quarter clockwise`}
+            aria-label={`Rotate page ${turning ?? currentPage} a quarter clockwise`}
           >
             ⟳
           </button>
