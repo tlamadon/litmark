@@ -30,7 +30,8 @@ that can search the project and edit its files.
   highlight in the paper leads back to the sentence that cites it.
 - **A pen for the margins.** [Draw on a paper's pages](#drawing-on-a-paper)
   with a pen and a highlighter — a stylus on a tablet, a mouse at a desk — and
-  download a copy with the ink on it.
+  download a copy with the ink on it. Mark a piece of a page off with a
+  rectangle or a lasso and [copy it as a picture](#copying-a-piece-of-a-page).
 - **An agent that reads the papers.** Ask a question and it searches, reads the
   pages it needs, quotes them, and edits your notes — every step shown, every
   edit listed with an undo. With your leave it also
@@ -1188,6 +1189,27 @@ every machine the project syncs to.
   with the strokes on it. They are annotations, so Preview, Acrobat and the
   like show them and can still move or delete them. The PDF in the project is
   never written to: references are pinned to its hash.
+
+### Copying a piece of a page
+
+Two more tools in that line take nothing to the page and something from it:
+the **rectangle** and the **lasso** mark a piece of a page off — a figure, a
+table, an equation with what you wrote beside it — to be pasted somewhere
+else as a picture. Drag the rectangle from corner to corner, or draw the lasso
+round what you want; the piece stays marked, with **Copy** and **Save** under
+its corner, until another is marked off, a drawing tool is taken up, or
+**Esc**.
+
+- **The picture is the page and its ink**, drawn again for the piece and
+  sharper than the screen, so a line of an equation pasted into a note is
+  still read. Outside a lasso's line it is white.
+- **Copy** puts it on the clipboard as a PNG; **Save** downloads it.
+- **A browser lends its clipboard only to a page served over HTTPS or from
+  `localhost`.** Reached at a bare `http://` address on another machine,
+  Litmark shows the picture by itself instead, to be saved, and says why.
+  A TLS proxy in front (`tailscale serve` will do) makes **Copy** copy.
+
+Nothing of this is kept: a piece marked off is not ink, and is not saved.
 
 Ink is saved a moment after each stroke, in `documents/<id>/ink.json`, as
 fractions of the page — the coordinates a citation's highlight is kept in. It
