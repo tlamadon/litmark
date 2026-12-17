@@ -1380,6 +1380,8 @@ export function PdfViewer(props: PdfViewerProps) {
           current={currentPage}
           marksByPage={marksByPage}
           strokesByPage={strokesByPage}
+          turns={ink.turns}
+          onTurn={inkReady ? ink.turn : undefined}
           onPick={(page) => {
             setOverview(false)
             if (page === currentPage) return

@@ -1208,7 +1208,12 @@ after it is by then the one most in view.
   travels with it; strokes and references stay in the coordinates of the page
   as the PDF has it, so nothing kept about a page is moved by turning it.
   **Download with ink** gives a copy with those pages turned; the PDF in the
-  project is not written to. The small pages of the overview stay upright.
+  project is not written to.
+- **Several at once, from the overview.** A paper with many tables set
+  across the page is put right before it is read: open the overview of its
+  pages, press **Select**, press the pages — or **All** — and **⟳ Turn** turns
+  them together, a quarter at each press. **Done**, or **Esc**, goes back to
+  a press on a page going to it. The small pages are shown as they are read.
 
 ### Copying a piece of a page
 

@@ -2639,6 +2639,72 @@ button.tag:hover {
   inset: 0;
 }
 
+/* The page as the PDF has it, turned in the room the small page takes. */
+.pdf-thumb-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  transform-origin: 0 0;
+}
+
+/* Over the small pages, and still there when they are scrolled: picking pages
+   out, to turn them together. */
+.pdf-overview-bar {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.pdf-overview-bar .count {
+  padding: 0 0.3rem;
+  color: var(--muted-strong);
+}
+
+.pdf-overview-bar button {
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.pdf-overview-bar button.primary {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.pdf-overview-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A page picked out to be turned. */
+.pdf-thumb.picked .pdf-thumb-page {
+  box-shadow:
+    0 0 0 3px #1f4fd8,
+    0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.pdf-thumb.picked .pdf-thumb-number {
+  color: #1f4fd8;
+  font-weight: 650;
+}
+
 .pdf-thumb-surface canvas {
   display: block;
   width: 100%;

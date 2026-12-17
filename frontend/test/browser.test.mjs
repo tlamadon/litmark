@@ -1383,6 +1383,77 @@ describeOrSkip('the application in Firefox', () => {
     await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   })
 
+  test('ink: several pages are picked out in the overview and turned together', async (t) => {
+    await showPaper()
+    const pages = await script(client, `return document.querySelectorAll('.pdf-scroll .pdf-page').length`)
+    if (pages < 2) {
+      t.skip('the paper has one page')
+      return
+    }
+    await waitFor(client, `!document.querySelector('[data-action="ink"]').disabled`, {
+      label: 'the ink on the paper to be read',
+    })
+    const turnsShown = `(() => Object.fromEntries([...document.querySelectorAll('.pdf-overview .pdf-thumb')].slice(0, 3).map((thumb) => [thumb.dataset.page, Number(thumb.dataset.turn)])))()`
+    const sheetTurn = (page) => `(() => {
+      const sheet = document.querySelector('.pdf-scroll .pdf-page[data-page="${page}"] .pdf-sheet')
+      return (/rotate\\((\\d+)deg\\)/.exec(sheet.style.transform) ?? [0, 0])[1] | 0
+    })()`
+
+    await click(client, '[data-action="overview"]')
+    await waitFor(client, `!!document.querySelector('.pdf-overview .pdf-thumb')`, { label: 'the overview' })
+    assert.deepEqual(await script(client, `return ${turnsShown}`), { 1: 0, 2: 0, ...(pages > 2 ? { 3: 0 } : {}) })
+
+    // Picking pages out: a press on a page no longer goes to it.
+    await click(client, '[data-action="overview-select"]')
+    assert.ok(await script(client, `return document.querySelector('[data-action="overview-turn"]').disabled`))
+    await click(client, '.pdf-overview .pdf-thumb[data-page="1"]')
+    await click(client, '.pdf-overview .pdf-thumb[data-page="2"]')
+    assert.ok(await script(client, `return !!document.querySelector('.pdf-overview')`), 'a press on a page left the overview')
+    assert.equal(await script(client, `return document.querySelectorAll('.pdf-overview .pdf-thumb.picked').length`), 2)
+
+    await click(client, '[data-action="overview-turn"]')
+    await waitFor(
+      client,
+      `(() => { const shown = ${turnsShown}; return shown[1] === 90 && shown[2] === 90 })()`,
+      { label: 'both pages to be turned in the overview' },
+    )
+    // A small page on its side is as wide as the others.
+    const widths = await script(
+      client,
+      `return [...document.querySelectorAll('.pdf-overview .pdf-thumb-page')].slice(0, 2).map((node) => Math.round(node.getBoundingClientRect().width))`,
+    )
+    assert.ok(Math.abs(widths[0] - widths[1]) <= 1, `turned, the small pages are not one width: ${widths}`)
+    if (pages > 2) assert.equal((await script(client, `return ${turnsShown}`))[3], 0, 'a page not picked out was turned')
+
+    // Escape leaves the picking, and the overview stays; again, and it is put away.
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `!!document.querySelector('[data-action="overview-select"]')`, { label: 'the picking to be left' })
+    assert.ok(await script(client, `return !!document.querySelector('.pdf-overview')`))
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+
+    // The pages themselves are turned.
+    assert.equal(await script(client, `return ${sheetTurn(1)}`), 90)
+    assert.equal(await script(client, `return ${sheetTurn(2)}`), 90)
+
+    // Three more quarters, and the paper is as the test found it.
+    await click(client, '[data-action="overview"]')
+    await click(client, '[data-action="overview-select"]')
+    await click(client, '.pdf-overview .pdf-thumb[data-page="1"]')
+    await click(client, '.pdf-overview .pdf-thumb[data-page="2"]')
+    for (const turn of [180, 270, 0]) {
+      await click(client, '[data-action="overview-turn"]')
+      await waitFor(
+        client,
+        `(() => { const shown = ${turnsShown}; return shown[1] === ${turn} && shown[2] === ${turn} })()`,
+        { label: `the pages to be turned to ${turn}` },
+      )
+    }
+    await click(client, '[data-action="overview-done"]')
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+  })
+
   test('ink: drawing selects no text and offers nothing for it; with the pen away, text is selected through the ink', async () => {
     await showPaper()
     const seen = `(() => ({

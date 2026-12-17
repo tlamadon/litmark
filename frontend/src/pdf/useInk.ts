@@ -71,8 +71,8 @@ export interface InkState {
   erase: (ids: string[]) => void
   undo: () => void
   redo: () => void
-  /** Turn a page a quarter clockwise. */
-  turn: (page: number) => void
+  /** Turn a page, or each of several, a quarter clockwise. */
+  turn: (pages: number | readonly number[]) => void
   /** Whether there are strokes here that the server does not have yet. */
   waiting: () => boolean
   /** Save what is waiting, now. Resolves once the server has it, or has refused. */
@@ -295,10 +295,14 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
     current.changed()
   }, [])
 
-  const turn = useCallback((page: number): void => {
+  const turn = useCallback((pages: number | readonly number[]): void => {
     const current = session.current
     if (!current?.ready) return
-    current.turns = withTurn(current.turns, page, turnedOnce(turnOf(current.turns, page)))
+    let turns = current.turns
+    for (const page of typeof pages === 'number' ? [pages] : pages) {
+      turns = withTurn(turns, page, turnedOnce(turnOf(turns, page)))
+    }
+    current.turns = turns
     current.changed()
   }, [])
 
