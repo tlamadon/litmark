@@ -42,12 +42,14 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { api, type DocumentRecord, type FoundInDocument } from '../api'
 import { asksToFind, findPane } from '../find'
 import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
-import { newStrokeId, type InkTool, type Stroke } from './ink'
+import { newStrokeId, type InkTool, type Point, type Stroke } from './ink'
 import { BarIcon, BarTitle } from '../PaneHead'
 import { InkLayer, type InkMode } from './InkLayer'
+import { isSnipTool, snipImage } from './snip'
 import { linkAt, linksOf, pointOf, type LinkAnnotation, type PageLink } from './links'
 import { Overview } from './Overview'
 import { markOfRange, runsOf } from './textMark'
+import { frameOf, sideways, turnedScale, turnOf, turnTransform, type Turn } from './turn'
 import { thumbWidth } from './thumbs'
 import { useInk, type InkNews } from './useInk'
 
@@ -260,6 +262,9 @@ export function PdfViewer(props: PdfViewerProps) {
   const [textColor, setTextColor] = useState(HIGHLIGHTER_COLORS[0]!)
   // The eraser has no colour: the swatches go on showing the last tool that has.
   const [drawingTool, setDrawingTool] = useState<InkTool>('pen')
+  // The piece of a page marked off with the rectangle or the lasso: one at a
+  // time in the whole paper, so it is held here and not by its page.
+  const [snip, setSnip] = useState<{ page: number; outline: Point[] } | null>(null)
   const ink = useInk(props.document.document_id, props.inkNews ?? null)
 
   // Finding a phrase in the paper: whether the line for it is out, what is
@@ -274,6 +279,13 @@ export function PdfViewer(props: PdfViewerProps) {
 
   const scroller = useRef<HTMLDivElement | null>(null)
   const pageNodes = useRef<Map<number, HTMLDivElement>>(new Map())
+  // The page the turning button last turned. A page on its side is shorter,
+  // and the page most in view may then be the next one: a second press is
+  // still for the page that was turned, until the paper is scrolled.
+  const [turning, setTurning] = useState<number | null>(null)
+  // The pages turned on their sides, for what is asked outside a render.
+  const turnsNow = useRef(ink.turns)
+  turnsNow.current = ink.turns
 
   /**
    * Report the page occupying most of the viewport.
@@ -531,14 +543,18 @@ export function PdfViewer(props: PdfViewerProps) {
   // the pages themselves appearing.
   useEffect(() => {
     scheduleRefresh()
-  }, [sizes, scale, pdf])
+  }, [sizes, scale, pdf, ink.turns])
 
   useEffect(() => {
     const root = scroller.current
     if (!root) return
-    root.addEventListener('scroll', scheduleRefresh, { passive: true })
+    const scrolled = (): void => {
+      setTurning(null)
+      scheduleRefresh()
+    }
+    root.addEventListener('scroll', scrolled, { passive: true })
     return () => {
-      root.removeEventListener('scroll', scheduleRefresh)
+      root.removeEventListener('scroll', scrolled)
       if (refreshFrame.current) window.cancelAnimationFrame(refreshFrame.current)
       refreshFrame.current = 0
     }
@@ -563,7 +579,11 @@ export function PdfViewer(props: PdfViewerProps) {
       const box = node.getBoundingClientRect()
       const view = root.getBoundingClientRect()
       const lead = where === 'top' ? Math.min(72, view.height * 0.15) : view.height / 2
-      root.scrollTop += box.top + at * box.height - (view.top + lead)
+      // How far down the page as it is shown. On its side, what was down the
+      // page runs across it, and its middle is as near as can be said.
+      const turn = turnOf(turnsNow.current, page)
+      const down = turn === 0 ? at : turn === 180 ? 1 - at : 0.5
+      root.scrollTop += box.top + down * box.height - (view.top + lead)
     },
     [],
   )
@@ -792,7 +812,7 @@ export function PdfViewer(props: PdfViewerProps) {
 
   const pick = (next: InkMode): void => {
     setTool(next)
-    if (next !== 'eraser') setDrawingTool(next)
+    if (next !== 'eraser' && !isSnipTool(next)) setDrawingTool(next)
   }
   const dip = (color: string): void => {
     if (drawingTool === 'pen') setPenColor(color)
@@ -802,6 +822,8 @@ export function PdfViewer(props: PdfViewerProps) {
     setTool(drawingTool)
   }
 
+  const marked = useRef(false)
+  marked.current = snip !== null
   const reportSelection = useRef(props.onSelection)
   reportSelection.current = props.onSelection
   useEffect(() => {
@@ -821,7 +843,9 @@ export function PdfViewer(props: PdfViewerProps) {
         return
       }
       if (event.key === 'Escape') {
-        setInking(false)
+        // A piece marked off is let go of first; the pen is put away after.
+        if (marked.current) setSnip(null)
+        else setInking(false)
         return
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
@@ -867,10 +891,20 @@ export function PdfViewer(props: PdfViewerProps) {
       const at = whole.indexOf(quote)
       // Where the passage is on the page, read now: by the time it is asked
       // to be marked, the selection may have been let go of.
-      const frame = layer.parentElement?.querySelector('.pdf-overlay')?.getBoundingClientRect()
+      // Read as the upright page, which the passage's lines run across
+      // however the page is turned.
+      const sheet = layer.parentElement?.querySelector<HTMLElement>('.pdf-overlay')
+      const frame = sheet
+        ? frameOf(
+            sheet.getBoundingClientRect(),
+            sheet.offsetWidth,
+            sheet.offsetHeight,
+            turnOf(turnsNow.current, pageNumber),
+          )
+        : null
       const mark =
         inkReady && frame && selection.rangeCount > 0
-          ? markOfRange(runsOf(layer), selection.getRangeAt(0), frame)
+          ? markOfRange(runsOf(layer, frame), selection.getRangeAt(0), frame.page, frame)
           : null
       props.onSelection({
         documentId: props.document.document_id,
@@ -1131,7 +1165,7 @@ export function PdfViewer(props: PdfViewerProps) {
           no room for it in a narrow panel, and must not lose its way out. */}
       {inking && (
         <div class="pdf-bar pdf-controls ink-bar" role="toolbar" aria-label="Ink">
-          {(['pen', 'highlighter', 'text', 'eraser'] as const).map((name) => (
+          {(['pen', 'highlighter', 'text', 'eraser', 'rect', 'lasso'] as const).map((name) => (
             <button
               key={name}
               type="button"
@@ -1142,7 +1176,7 @@ export function PdfViewer(props: PdfViewerProps) {
               onClick={() => pick(name)}
               title={TOOL_TITLES[name]}
               aria-label={TOOL_TITLES[name]}
-              style={name === 'eraser' ? undefined : { '--ink': colorOf[name] }}
+              style={name === 'eraser' || isSnipTool(name) ? undefined : { '--ink': colorOf[name] }}
             >
               <InkIcon name={name} />
             </button>
@@ -1152,9 +1186,9 @@ export function PdfViewer(props: PdfViewerProps) {
               <button
                 key={color}
                 type="button"
-                class={tool !== 'eraser' && inkColor === color ? 'swatch active' : 'swatch'}
+                class={tool === drawingTool && inkColor === color ? 'swatch active' : 'swatch'}
                 data-color={color}
-                aria-pressed={tool !== 'eraser' && inkColor === color}
+                aria-pressed={tool === drawingTool && inkColor === color}
                 onClick={() => dip(color)}
                 title={
                   drawingTool === 'text'
@@ -1186,14 +1220,27 @@ export function PdfViewer(props: PdfViewerProps) {
           >
             ↷
           </button>
+          <button
+            type="button"
+            data-action="turn-page"
+            disabled={!inkReady}
+            onClick={() => {
+              setTurning(turning ?? currentPage)
+              ink.turn(turning ?? currentPage)
+            }}
+            title={`Rotate page ${turning ?? currentPage} a quarter clockwise`}
+            aria-label={`Rotate page ${turning ?? currentPage} a quarter clockwise`}
+          >
+            ⟳
+          </button>
           {ink.unsaved && (
             <span class="ink-unsaved" role="status" title="The strokes are kept here and will be sent again.">
               Not saved
             </span>
           )}
           <span class="spacer" />
-          {/* Nothing drawn, nothing to take away that the bar above does not give. */}
-          {ink.strokes.length > 0 && (
+          {/* Nothing drawn and no page turned, nothing to take away that the bar above does not give. */}
+          {(ink.strokes.length > 0 || Object.keys(ink.turns).length > 0) && (
             <a
               class="download"
               data-action="download-ink"
@@ -1292,13 +1339,16 @@ export function PdfViewer(props: PdfViewerProps) {
         {pdf &&
           sizes.map((size, index) => {
             const pageNumber = index + 1
+            const turn = turnOf(ink.turns, pageNumber)
             return (
               <PdfPage
                 key={pageNumber}
                 pdf={pdf}
                 pageNumber={pageNumber}
                 size={size}
-                scale={scale}
+                // On its side a page is drawn smaller, to be as wide as the rest.
+                scale={scale * turnedScale(size, turn)}
+                turn={turn}
                 active={rendered.has(pageNumber)}
                 marks={marksByPage.get(pageNumber) ?? []}
                 finds={findsByPage.get(pageNumber) ?? NO_FINDS}
@@ -1307,6 +1357,8 @@ export function PdfViewer(props: PdfViewerProps) {
                 inkColor={inkColor}
                 onDraw={ink.draw}
                 onErase={ink.erase}
+                snip={snip?.page === pageNumber ? snip.outline : null}
+                onSnip={(outline) => setSnip(outline && { page: pageNumber, outline })}
                 onActivateMark={props.onActivateMark}
                 onSelection={captureSelection}
                 onFollow={follow}
@@ -1328,6 +1380,8 @@ export function PdfViewer(props: PdfViewerProps) {
           current={currentPage}
           marksByPage={marksByPage}
           strokesByPage={strokesByPage}
+          turns={ink.turns}
+          onTurn={inkReady ? ink.turn : undefined}
           onPick={(page) => {
             setOverview(false)
             if (page === currentPage) return
@@ -1348,6 +1402,8 @@ interface PdfPageProps {
   pageNumber: number
   size: PageSize
   scale: number
+  /** How the page is turned to be read. Everything on it turns with it. */
+  turn: Turn
   active: boolean
   marks: PdfMark[]
   /** The places on this page that a search found. */
@@ -1357,6 +1413,8 @@ interface PdfPageProps {
   inkColor: string
   onDraw: (stroke: Stroke) => void
   onErase: (ids: string[]) => void
+  snip: Point[] | null
+  onSnip: (outline: Point[] | null) => void
   onActivateMark?: (referenceId: string) => void
   onSelection: (pageNumber: number, layer: HTMLDivElement | null) => void
   /** A link of the paper's own was clicked: go where it leads. */
@@ -1416,12 +1474,11 @@ function PdfPage(props: PdfPageProps) {
     // A mark over the link is what is pressed, and has a press of its own.
     const target = event.target
     if (target instanceof Element && target.closest('.pdf-highlight, .pdf-placeholder')) return null
-    const box = page.getBoundingClientRect()
-    return linkAt(
-      links.current,
-      (event.clientX - box.left) / box.width,
-      (event.clientY - box.top) / box.height,
+    const [x, y] = frameOf(page.getBoundingClientRect(), width, height, props.turn).point(
+      event.clientX,
+      event.clientY,
     )
+    return linkAt(links.current, x / width, y / height)
   }
   /** Said by the cursor, and for an address of the web by where it leads. */
   const showLink = (link: PageLink | null): void => {
@@ -1518,8 +1575,8 @@ function PdfPage(props: PdfPageProps) {
       ref={host}
       data-page={props.pageNumber}
       style={{
-        width: `${width}px`,
-        height: `${height}px`,
+        width: `${sideways(props.turn) ? height : width}px`,
+        height: `${sideways(props.turn) ? width : height}px`,
         // PDF.js sizes the spans of its text layer from these. Without them
         // every span falls back to the page's font size: the text one selects
         // is then far larger than the text one sees, and off to the side.
@@ -1539,6 +1596,17 @@ function PdfPage(props: PdfPageProps) {
         props.onFollow(link)
       }}
     >
+      {/* The page as the PDF has it, with everything that is on it, turned
+          whole: what is kept about a page is kept in the upright page's
+          coordinates, and none of it is worked out again for a turn. */}
+      <div
+        class="pdf-sheet"
+        style={{
+          width: `${width}px`,
+          height: `${height}px`,
+          transform: turnTransform(width, height, props.turn),
+        }}
+      >
       <div class="pdf-surface" ref={surface} />
       <div class="pdf-text-layer" ref={textLayer} />
       <div class="pdf-overlay" style={{ width: `${width}px`, height: `${height}px` }}>
@@ -1590,18 +1658,25 @@ function PdfPage(props: PdfPageProps) {
       )}
       {/* Held by the viewer, not by the page: a page let go of far from the
           view comes back with its ink. Not drawn there, where nothing is. */}
-      {props.active && (props.strokes.length > 0 || props.inkMode !== null) && (
+      {props.active && (props.strokes.length > 0 || props.inkMode !== null || props.snip !== null) && (
         <InkLayer
           pageNumber={props.pageNumber}
           width={width}
           height={height}
+          turn={props.turn}
           strokes={props.strokes}
           mode={props.inkMode}
           color={props.inkColor}
           onDraw={props.onDraw}
           onErase={props.onErase}
+          snip={props.snip}
+          onSnip={props.onSnip}
+          snipImage={async (outline) =>
+            snipImage(await props.pdf.getPage(props.pageNumber), props.strokes, outline, props.turn)
+          }
         />
       )}
+      </div>
       {failure !== null ? (
         <div class="pdf-placeholder failed" role="alert">
           <span>Page {props.pageNumber} could not be drawn.</span>
@@ -1622,6 +1697,8 @@ const TOOL_TITLES: Record<InkMode, string> = {
   highlighter: 'Highlighter',
   text: 'Text highlighter: drag over words to mark them',
   eraser: 'Eraser: rub out whole strokes and marks',
+  rect: 'Rectangle: mark off a piece of the page to copy as a picture',
+  lasso: 'Lasso: draw round a piece of the page to copy as a picture',
 }
 
 const INK_ICONS: Record<InkMode, string> = {
@@ -1632,6 +1709,11 @@ const INK_ICONS: Record<InkMode, string> = {
   text: 'M4.3 2.8h7.4M8 2.8v6.9M6.6 9.7h2.8M2.6 12.3h10.8v1.5H2.6z',
   eraser:
     'M6.3 13.2L2.7 9.6a1.1 1.1 0 0 1 0-1.6l5.3-5.3a1.1 1.1 0 0 1 1.6 0l3.7 3.7a1.1 1.1 0 0 1 0 1.6l-5.2 5.2H6.3zM5.4 5.3l5.3 5.3M8.1 13.2h5.4',
+  // The corners of a frame.
+  rect: 'M2.8 5.4V2.8h2.6M10.6 2.8h2.6v2.6M13.2 10.6v2.6h-2.6M5.4 13.2H2.8v-2.6',
+  // A loop of rope, and the end it is held by.
+  lasso:
+    'M8 2.6c3.1 0 5.4 1.6 5.4 3.7S11.1 10 8 10 2.6 8.4 2.6 6.3 4.9 2.6 8 2.6zM5.5 9.6c-1 1.2-.8 2.6.5 3.8',
 }
 
 function InkIcon(props: { name: InkMode }) {

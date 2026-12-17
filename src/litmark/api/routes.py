@@ -115,6 +115,9 @@ class InkSave(BaseModel):
 
     strokes: list[dict[str, Any]]
     expected_revision: str | None = None
+    # The pages turned on their sides, by page number. Not sent by a window
+    # opened before pages could be turned: the turns then stay as they are.
+    rotations: dict[str, int] | None = None
 
 
 class MessageSend(BaseModel):
@@ -549,7 +552,10 @@ def build_router() -> APIRouter:
         """
         services = services_of(request)
         revision = services.ink.write(
-            document_id, body.strokes, expected_revision=body.expected_revision
+            document_id,
+            body.strokes,
+            expected_revision=body.expected_revision,
+            rotations=body.rotations,
         )
         # Another window on the same paper — the desk beside the tablet — reads
         # the ink again.

@@ -1171,6 +1171,289 @@ describeOrSkip('the application in Firefox', () => {
     return true
   }
 
+  test('ink: the rectangle and the lasso mark a piece of the page off, and it is copied as a picture', async () => {
+    await showPaper()
+    await takeUpThePen()
+    const page = await script(
+      client,
+      `return Number(document.querySelector('.pdf-ink.drawing').closest('.pdf-page').dataset.page)`,
+    )
+    /** The piece marked off: where its outline is, as fractions of its page. */
+    const marked = `(() => {
+      const path = document.querySelector('.pdf-ink svg.snip path.marked')
+      if (!path) return null
+      const page = path.closest('.pdf-page').getBoundingClientRect()
+      const box = path.getBoundingClientRect()
+      return {
+        page: Number(path.closest('.pdf-page').dataset.page),
+        left: (box.left - page.left) / page.width,
+        top: (box.top - page.top) / page.height,
+        right: (box.right - page.left) / page.width,
+        bottom: (box.bottom - page.top) / page.height,
+      }
+    })()`
+    const near = (a, b) => Math.abs(a - b) < 0.012
+    const strokesBefore = (await script(client, `return ${strokesShown}`)).length
+
+    await click(client, '.ink-bar [data-tool="rect"]')
+    await waitFor(client, `!!document.querySelector('.pdf-ink.drawing.rect')`, { label: 'the rectangle to be in hand' })
+
+    // A finger marks nothing off, as it draws nothing.
+    await stroke(page, [[0.2, 0.2], [0.6, 0.4]], 'touch')
+    assert.equal(await script(client, `return ${marked}`), null, 'a touch marked a piece off')
+
+    // Dragged from the bottom-right corner: a rectangle all the same.
+    await stroke(page, [[0.6, 0.4], [0.4, 0.3], [0.2, 0.2]])
+    const piece = await waitFor(client, marked, { timeoutMs: 5000, label: 'the piece to be marked off' })
+    assert.equal(piece.page, page)
+    assert.ok(
+      near(piece.left, 0.2) && near(piece.top, 0.2) && near(piece.right, 0.6) && near(piece.bottom, 0.4),
+      `the rectangle is not where it was dragged: ${JSON.stringify(piece)}`,
+    )
+    assert.equal(
+      (await script(client, `return ${strokesShown}`)).length,
+      strokesBefore,
+      'marking a piece off left ink on the page',
+    )
+
+    // Copied where the browser lends its clipboard; shown by itself, to be
+    // saved, where it does not. A picture either way.
+    await click(client, '[data-action="snip-copy"]')
+    const outcome = await waitFor(
+      client,
+      `(() => {
+        const said = document.querySelector('.snip-actions .said')?.textContent ?? ''
+        const picture = document.querySelector('body > .snip-sheet .snip-picture')
+        if (said === 'Copied') return { copied: true }
+        if (picture && picture.complete && picture.naturalWidth > 0) {
+          const page = document.querySelector('.pdf-ink svg.snip').closest('.pdf-page').getBoundingClientRect()
+          return {
+            copied: false,
+            said: picture.closest('.snip-card').textContent,
+            shape: picture.naturalWidth / picture.naturalHeight,
+            asked: (0.4 * page.width) / (0.2 * page.height),
+            width: picture.naturalWidth,
+          }
+        }
+        return null
+      })()`,
+      { timeoutMs: 20000, label: 'the piece to be copied, or shown to be' },
+    )
+    if (!outcome.copied) {
+      assert.match(outcome.said, /not served over HTTPS/)
+      assert.ok(Math.abs(outcome.shape / outcome.asked - 1) < 0.02, `the picture is not the piece's shape: ${JSON.stringify(outcome)}`)
+      assert.ok(outcome.width >= 800, `the picture is no sharper than the screen: ${outcome.width}px wide`)
+      await click(client, '[data-action="snip-sheet-close"]')
+      await waitFor(client, `!document.querySelector('.snip-sheet')`, { label: 'the picture to be put away' })
+    }
+
+    // Escape lets go of the piece, and leaves the pen out.
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `${marked} === null`, { label: 'the piece to be let go of' })
+    assert.ok(await script(client, `return !!document.querySelector('.pdf.inking')`), 'Escape put the pen away with a piece marked off')
+
+    // The lasso: what the line goes round, wherever it wanders.
+    await click(client, '.ink-bar [data-tool="lasso"]')
+    await waitFor(client, `!!document.querySelector('.pdf-ink.drawing.lasso')`, { label: 'the lasso to be in hand' })
+    await stroke(page, [[0.3, 0.5], [0.5, 0.45], [0.7, 0.55], [0.6, 0.7], [0.35, 0.65]])
+    const looped = await waitFor(client, marked, { timeoutMs: 5000, label: 'the lasso to mark a piece off' })
+    assert.ok(
+      near(looped.left, 0.3) && near(looped.top, 0.45) && near(looped.right, 0.7) && near(looped.bottom, 0.7),
+      `the lasso is not where it was drawn: ${JSON.stringify(looped)}`,
+    )
+    assert.ok(await script(client, `return !!document.querySelector('[data-action="snip-save"]')`))
+
+    // Taking up something that draws lets go of it.
+    await click(client, '.ink-bar [data-tool="pen"]')
+    await waitFor(client, `${marked} === null`, { label: 'the piece to go with the lasso' })
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  })
+
+  test('ink: a page is turned on its side with everything on it, and is drawn on where the pen is put', async () => {
+    await showPaper()
+    await takeUpThePen()
+    // The page the button turns: the one most in view, which it names.
+    const page = await script(
+      client,
+      `return Number(/page (\\d+)/.exec(document.querySelector('[data-action="turn-page"]').title)[1])`,
+    )
+    const boxOf = `(() => {
+      const box = document.querySelector('.pdf-page[data-page="${page}"]').getBoundingClientRect()
+      return { width: box.width, height: box.height }
+    })()`
+    const turnOf = `(() => {
+      const sheet = document.querySelector('.pdf-page[data-page="${page}"] .pdf-sheet')
+      return (/rotate\\((\\d+)deg\\)/.exec(sheet.style.transform) ?? [0, 0])[1] | 0
+    })()`
+    /** What the server holds for the paper: its pages' turns, and its strokes. */
+    const kept = `(() => {
+      const href = document.querySelector('[data-action="download-pdf"]').getAttribute('href')
+      const request = new XMLHttpRequest()
+      request.open('GET', href.split('/pdf?')[0] + '/ink', false)
+      request.setRequestHeader('x-litmark-token', document.querySelector('meta[name="litmark-token"]').content)
+      request.send()
+      return request.status === 200 ? JSON.parse(request.responseText) : null
+    })()`
+    const upright = await script(client, `return ${boxOf}`)
+    assert.equal(await script(client, `return ${turnOf}`), 0, 'the page was turned before the test began')
+    const before = (await script(client, `return ${strokesShown}`)).map((item) => item.id)
+
+    await click(client, '[data-action="turn-page"]')
+    await waitFor(client, `${turnOf} === 90`, { label: 'the page to be turned a quarter' })
+    // On its side it is as wide as it was, and so less tall: it stays in the column.
+    const turned = await script(client, `return ${boxOf}`)
+    assert.ok(Math.abs(turned.width - upright.width) <= 2, `turned, the page is another width: ${JSON.stringify(turned)}`)
+    assert.ok(
+      Math.abs(turned.height / turned.width - upright.width / upright.height) < 0.02,
+      `turned, the page is not the shape of the page on its side: ${JSON.stringify(turned)}`,
+    )
+    await waitFor(client, `!!document.querySelector('.pdf-page[data-page="${page}"] canvas')`, {
+      timeoutMs: 20000,
+      label: 'the turned page to be drawn',
+    })
+
+    // The pen draws where it is put on the page as it is shown…
+    await stroke(page, [[0.2, 0.3], [0.4, 0.3], [0.6, 0.3]])
+    const drawn = await waitFor(
+      client,
+      `(() => ${strokesShown}.find((item) => !${JSON.stringify(before)}.includes(item.id)) ?? null)()`,
+      { timeoutMs: 5000, label: 'the stroke to appear on the turned page' },
+    )
+    const near = (a, b) => Math.abs(a - b) < 0.012
+    assert.ok(
+      near(drawn.left, 0.2) && near(drawn.right, 0.6) && near(drawn.top, 0.3) && near(drawn.bottom, 0.3),
+      `the stroke is not where it was drawn on the turned page: ${JSON.stringify(drawn)}`,
+    )
+    // …and is kept in the coordinates of the page as the PDF has it, with the turn beside it.
+    const saved = await waitFor(
+      client,
+      `(() => { const ink = ${kept}; return ink && ink.rotations[${page}] === 90 && ink.strokes.some((s) => s.id === ${JSON.stringify(drawn.id)}) ? ink : null })()`,
+      { timeoutMs: 10000, label: 'the turn and the stroke to be saved' },
+    )
+    const points = saved.strokes.find((item) => item.id === drawn.id).points
+    assert.ok(
+      near(points[0][0], 0.3) && near(points[0][1], 0.8) && near(points.at(-1)[0], 0.3) && near(points.at(-1)[1], 0.4),
+      `the stroke is not kept in the upright page's coordinates: ${JSON.stringify(points)}`,
+    )
+
+    // What is offered for a piece marked off is upright on a page that is not.
+    await click(client, '.ink-bar [data-tool="rect"]')
+    await stroke(page, [[0.1, 0.2], [0.4, 0.3], [0.7, 0.45]])
+    const bar = await waitFor(
+      client,
+      `(() => {
+        const bar = document.querySelector('.snip-actions')?.getBoundingClientRect()
+        if (!bar) return null
+        const page = document.querySelector('.pdf-page[data-page="${page}"]').getBoundingClientRect()
+        return { right: (bar.right - page.left) / page.width, top: (bar.top - page.top) / page.height, wide: bar.width > bar.height }
+      })()`,
+      { timeoutMs: 5000, label: 'the piece to be marked off on the turned page' },
+    )
+    assert.ok(bar.wide && near(bar.right, 0.7) && bar.top > 0.45, `not under the piece's corner, upright: ${JSON.stringify(bar)}`)
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+
+    // A second press is for the same page, though the next one may now be more in view.
+    await click(client, '[data-action="turn-page"]')
+    await waitFor(client, `${turnOf} === 180`, { label: 'the same page to be turned again' })
+
+    // After a reload the page is as it was left.
+    await waitFor(client, `(() => { const ink = ${kept}; return !!ink && ink.rotations[${page}] === 180 })()`, {
+      timeoutMs: 10000,
+      label: 'the second turn to be saved',
+    })
+    await navigate(client, await script(client, `return window.location.href`))
+    await waitFor(client, `!!document.querySelector('.pdf-page[data-page="${page}"] .pdf-sheet')`, {
+      timeoutMs: 30000,
+      label: 'the paper to be open again',
+    })
+    await waitFor(client, `${turnOf} === 180`, { timeoutMs: 15000, label: 'the page to be turned as it was left' })
+
+    // Upright again, and the stroke rubbed out: the paper as the test found it.
+    await takeUpThePen()
+    await click(client, '[data-action="turn-page"]')
+    await waitFor(client, `${turnOf} === 270`, { label: 'a third quarter' })
+    await click(client, '[data-action="turn-page"]')
+    await waitFor(client, `${turnOf} === 0`, { label: 'the page to be upright again' })
+    const back = await script(client, `return ${boxOf}`)
+    assert.ok(Math.abs(back.height - upright.height) <= 2, 'upright again, the page is another size')
+    await waitFor(client, `(() => { const ink = ${kept}; return !!ink && Object.keys(ink.rotations).length === 0 })()`, {
+      timeoutMs: 10000,
+      label: 'no page to be kept as turned',
+    })
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  })
+
+  test('ink: several pages are picked out in the overview and turned together', async (t) => {
+    await showPaper()
+    const pages = await script(client, `return document.querySelectorAll('.pdf-scroll .pdf-page').length`)
+    if (pages < 2) {
+      t.skip('the paper has one page')
+      return
+    }
+    await waitFor(client, `!document.querySelector('[data-action="ink"]').disabled`, {
+      label: 'the ink on the paper to be read',
+    })
+    const turnsShown = `(() => Object.fromEntries([...document.querySelectorAll('.pdf-overview .pdf-thumb')].slice(0, 3).map((thumb) => [thumb.dataset.page, Number(thumb.dataset.turn)])))()`
+    const sheetTurn = (page) => `(() => {
+      const sheet = document.querySelector('.pdf-scroll .pdf-page[data-page="${page}"] .pdf-sheet')
+      return (/rotate\\((\\d+)deg\\)/.exec(sheet.style.transform) ?? [0, 0])[1] | 0
+    })()`
+
+    await click(client, '[data-action="overview"]')
+    await waitFor(client, `!!document.querySelector('.pdf-overview .pdf-thumb')`, { label: 'the overview' })
+    assert.deepEqual(await script(client, `return ${turnsShown}`), { 1: 0, 2: 0, ...(pages > 2 ? { 3: 0 } : {}) })
+
+    // Picking pages out: a press on a page no longer goes to it.
+    await click(client, '[data-action="overview-select"]')
+    assert.ok(await script(client, `return document.querySelector('[data-action="overview-turn"]').disabled`))
+    await click(client, '.pdf-overview .pdf-thumb[data-page="1"]')
+    await click(client, '.pdf-overview .pdf-thumb[data-page="2"]')
+    assert.ok(await script(client, `return !!document.querySelector('.pdf-overview')`), 'a press on a page left the overview')
+    assert.equal(await script(client, `return document.querySelectorAll('.pdf-overview .pdf-thumb.picked').length`), 2)
+
+    await click(client, '[data-action="overview-turn"]')
+    await waitFor(
+      client,
+      `(() => { const shown = ${turnsShown}; return shown[1] === 90 && shown[2] === 90 })()`,
+      { label: 'both pages to be turned in the overview' },
+    )
+    // A small page on its side is as wide as the others.
+    const widths = await script(
+      client,
+      `return [...document.querySelectorAll('.pdf-overview .pdf-thumb-page')].slice(0, 2).map((node) => Math.round(node.getBoundingClientRect().width))`,
+    )
+    assert.ok(Math.abs(widths[0] - widths[1]) <= 1, `turned, the small pages are not one width: ${widths}`)
+    if (pages > 2) assert.equal((await script(client, `return ${turnsShown}`))[3], 0, 'a page not picked out was turned')
+
+    // Escape leaves the picking, and the overview stays; again, and it is put away.
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `!!document.querySelector('[data-action="overview-select"]')`, { label: 'the picking to be left' })
+    assert.ok(await script(client, `return !!document.querySelector('.pdf-overview')`))
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+
+    // The pages themselves are turned.
+    assert.equal(await script(client, `return ${sheetTurn(1)}`), 90)
+    assert.equal(await script(client, `return ${sheetTurn(2)}`), 90)
+
+    // Three more quarters, and the paper is as the test found it.
+    await click(client, '[data-action="overview"]')
+    await click(client, '[data-action="overview-select"]')
+    await click(client, '.pdf-overview .pdf-thumb[data-page="1"]')
+    await click(client, '.pdf-overview .pdf-thumb[data-page="2"]')
+    for (const turn of [180, 270, 0]) {
+      await click(client, '[data-action="overview-turn"]')
+      await waitFor(
+        client,
+        `(() => { const shown = ${turnsShown}; return shown[1] === ${turn} && shown[2] === ${turn} })()`,
+        { label: `the pages to be turned to ${turn}` },
+      )
+    }
+    await click(client, '[data-action="overview-done"]')
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+  })
+
   test('ink: drawing selects no text and offers nothing for it; with the pen away, text is selected through the ink', async () => {
     await showPaper()
     const seen = `(() => ({

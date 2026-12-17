@@ -20,7 +20,7 @@ from conftest import make_pdf, rotate_and_crop, upload, wait_for_extraction
 from litmark.errors import InvalidInput
 from litmark.extraction import extract_pdf
 from litmark.gitsync import describe_changes
-from litmark.ink import HIGHLIGHTER_OPACITY, annotated_pdf, validate_strokes
+from litmark.ink import HIGHLIGHTER_OPACITY, annotated_pdf, validate_rotations, validate_strokes
 from litmark.references import COORDINATE_SPACE, locate_quote
 
 # The geometry fixture of tests/test_geometry.py: one word, and an asymmetric crop.
@@ -73,7 +73,7 @@ def save(client, document_id: str, strokes: list[dict], revision: str | None):
 def test_ink_is_saved_and_read_back(services, client, paper_one):
     document_id = import_paper(client, paper_one)
     empty = client.get(f"/api/documents/{document_id}/ink").json()
-    assert empty == {"document_id": document_id, "revision": None, "strokes": []}
+    assert empty == {"document_id": document_id, "revision": None, "strokes": [], "rotations": {}}
 
     marker = stroke("2", tool="highlighter", color="#FFD60A", width=0.022, page=2)
     saved = save(client, document_id, [stroke(), marker], None)
@@ -533,3 +533,87 @@ def test_a_commit_says_annotations_were_made_and_on_which_paper():
     assert "update annotations on 2 papers" in subject.lower()
     assert "update note findings" in subject.lower()
     assert "edited: documents/doc-003/ink.json" in message
+
+
+# ---------------------------------------------------------------- pages turned
+
+
+def test_a_page_turned_is_kept_with_the_ink_and_read_back(services, client, paper_one):
+    paper_one = import_paper(client, paper_one)
+    saved = client.put(
+        f"/api/documents/{paper_one}/ink",
+        json={"strokes": [stroke()], "rotations": {"1": 90}, "expected_revision": None},
+    )
+    assert saved.status_code == 200, saved.text
+    read = client.get(f"/api/documents/{paper_one}/ink").json()
+    assert read["rotations"] == {"1": 90}
+    assert [item["id"] for item in read["strokes"]] == [stroke()["id"]]
+
+    # In the file by page number, and only the pages that are turned.
+    stored = json.loads(services.workspace.resolve_inside(services.ink.path(paper_one)).read_text())
+    assert stored["rotations"] == {"1": 90}
+
+    # Put upright again, the page is not named, and the file is as it was before.
+    again = client.put(
+        f"/api/documents/{paper_one}/ink",
+        json={"strokes": [stroke()], "rotations": {"1": 0}, "expected_revision": saved.json()["revision"]},
+    )
+    assert again.status_code == 200, again.text
+    assert client.get(f"/api/documents/{paper_one}/ink").json()["rotations"] == {}
+    assert "rotations" not in json.loads(
+        services.workspace.resolve_inside(services.ink.path(paper_one)).read_text()
+    )
+
+
+def test_a_window_that_knows_of_no_turns_leaves_them_as_they_are(client, paper_one):
+    paper_one = import_paper(client, paper_one)
+    first = client.put(
+        f"/api/documents/{paper_one}/ink",
+        json={"strokes": [], "rotations": {"1": 270}, "expected_revision": None},
+    ).json()
+    # Opened before pages could be turned: it sends its strokes and nothing else.
+    saved = client.put(
+        f"/api/documents/{paper_one}/ink",
+        json={"strokes": [stroke()], "expected_revision": first["revision"]},
+    )
+    assert saved.status_code == 200, saved.text
+    read = client.get(f"/api/documents/{paper_one}/ink").json()
+    assert read["rotations"] == {"1": 270}
+    assert len(read["strokes"]) == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"1": 45}, {"0": 90}, {"999": 90}, {"one": 90}, {"1": 1.5}],
+)
+def test_what_is_not_a_quarter_turn_of_a_page_of_the_paper_is_refused(client, paper_one, bad):
+    paper_one = import_paper(client, paper_one)
+    refused = client.put(
+        f"/api/documents/{paper_one}/ink",
+        json={"strokes": [], "rotations": bad, "expected_revision": None},
+    )
+    assert refused.status_code in (400, 422), refused.text
+
+
+def test_turns_are_kept_by_quarters_and_an_upright_page_is_not_named():
+    assert validate_rotations({"2": 90, "1": 450, "3": 0, "4": -90}, page_count=5) == {1: 90, 2: 90, 4: 270}
+    assert validate_rotations(None) == {}
+    assert validate_rotations({}) == {}
+
+
+def test_the_exported_copy_has_the_page_turned_and_its_ink_turned_with_it(paper_one):
+    from pypdf import PdfReader
+
+    before = PdfReader(io.BytesIO(paper_one))
+    upright = annotated_pdf(paper_one, [stroke()])
+    turned = annotated_pdf(paper_one, [stroke()], {1: 90, 99: 180})
+
+    was = int(before.pages[0].rotation or 0)
+    page = PdfReader(io.BytesIO(turned)).pages[0]
+    assert int(page.rotation or 0) % 360 == (was + 90) % 360
+    # The stroke is where it was on the page as the PDF has it: the same
+    # annotation, in the same place, on a page shown another way up.
+    flat = PdfReader(io.BytesIO(upright)).pages[0]
+    assert [list(a.get_object()["/Rect"]) for a in page["/Annots"]] == [
+        list(a.get_object()["/Rect"]) for a in flat["/Annots"]
+    ]

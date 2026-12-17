@@ -2470,11 +2470,26 @@ button.tag:hover {
    narrow panel fits them all: nothing here is wider than a button. */
 .ink-bar {
   background: var(--code-bg);
+  /* In a narrow panel the tools take a second line rather than run off the
+     first: the bar is as tall as they need. */
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--bar);
+  row-gap: 0.25rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
 }
 
 /* What the tool is dipped in, under its picture. */
 .ink-bar .tool[style] {
   box-shadow: inset 0 -2px 0 var(--ink);
+}
+
+/* The arrow that goes round is drawn small in most faces: made the size of
+   the tools beside it. */
+.ink-bar [data-action='turn-page'] {
+  font-size: 1.45em;
+  line-height: 1;
 }
 
 .ink-bar .swatches {
@@ -2631,6 +2646,72 @@ button.tag:hover {
   inset: 0;
 }
 
+/* The page as the PDF has it, turned in the room the small page takes. */
+.pdf-thumb-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  transform-origin: 0 0;
+}
+
+/* Over the small pages, and still there when they are scrolled: picking pages
+   out, to turn them together. */
+.pdf-overview-bar {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.pdf-overview-bar .count {
+  padding: 0 0.3rem;
+  color: var(--muted-strong);
+}
+
+.pdf-overview-bar button {
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.pdf-overview-bar button.primary {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.pdf-overview-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A page picked out to be turned. */
+.pdf-thumb.picked .pdf-thumb-page {
+  box-shadow:
+    0 0 0 3px #1f4fd8,
+    0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.pdf-thumb.picked .pdf-thumb-number {
+  color: #1f4fd8;
+  font-weight: 650;
+}
+
 .pdf-thumb-surface canvas {
   display: block;
   width: 100%;
@@ -2662,6 +2743,15 @@ button.tag:hover {
   background: #fff;
   line-height: 0;
   flex: none;
+}
+
+/* The page as the PDF has it, laid into the room the page takes: turned, when
+   the page is turned on its side to be read. */
+.pdf-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
 }
 
 /* A page not yet rasterised keeps its size, so the scrollbar stays honest. */
@@ -2760,6 +2850,108 @@ button.tag:hover {
    hand, and the layer moves the paper for the finger. See `stylusGuard`. */
 .pdf-ink.drawing.guard-touch-action {
   touch-action: none;
+}
+
+/* The line round a piece marked off with the rectangle or the lasso: dark on
+   light, so it shows on the paper and on a figure alike. */
+.pdf-ink svg.snip path {
+  stroke: #1c1b1a;
+  stroke-width: 1.25;
+  stroke-dasharray: 5 4;
+  fill: rgba(31, 79, 216, 0.06);
+}
+
+/* What can be done with the piece, under its corner. Pressed, where the layer
+   around it is drawn on. A page has no line height, for its picture's sake:
+   what is written on it here is given one. */
+.pdf-ink .snip-actions {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: default;
+  touch-action: manipulation;
+}
+
+.pdf-ink .snip-actions button,
+.snip-card button {
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.pdf-ink .snip-actions button[data-action='snip-copy'] {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.pdf-ink .snip-actions .said {
+  padding: 0 0.3rem;
+  color: var(--muted-strong);
+}
+
+/* The picture by itself, over the window, where the clipboard is not lent. */
+.snip-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.snip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  max-width: min(92vw, 720px);
+  max-height: 92vh;
+  padding: 1rem;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+
+.snip-card p {
+  margin: 0;
+}
+
+.snip-card .snip-picture {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  align-self: center;
+  border: 1px solid var(--rule);
+  background: #fff;
+  user-select: auto;
+  -webkit-user-select: auto;
+  -webkit-touch-callout: default;
+}
+
+.snip-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 /* With the pen out, nothing on the page is selected by it, and a tablet's

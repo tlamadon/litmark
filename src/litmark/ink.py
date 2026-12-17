@@ -13,6 +13,12 @@ The stored PDF is never written to: it is addressed by its hash, and every
 reference pins that hash. A copy with the ink on it is built when asked for,
 as ``/Ink`` annotations — and ``/Highlight`` ones for marked text — which
 other PDF applications show, and can move or remove.
+
+A page turned on its side to be read — a table set across it — is kept here
+too, as ``rotations``: quarters clockwise, by page number, for the pages that
+are not upright. It is how the page is shown and nothing more: strokes and
+references stay in the coordinates of the page as the PDF has it. The copy
+with the ink on it has those pages turned.
 """
 
 from __future__ import annotations
@@ -56,23 +62,29 @@ HIGHLIGHTER_OPACITY = 0.4
 # as a fraction of the page's width: `CORNER` in `frontend/src/pdf/ink.ts`.
 CORNER = 0.003
 
+# How far a page can be turned from how the PDF has it, clockwise.
+TURNS = (90, 180, 270)
+
 _ID_RE = re.compile(r"^ink-[0-9a-z]{8,40}$")
 _COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
 
 
 @dataclass(frozen=True)
 class Ink:
-    """A paper's strokes, and the revision of the file they were read from."""
+    """A paper's strokes, its pages' turns, and the revision of the file they were read from."""
 
     document_id: str
     revision: str | None
     strokes: list[dict[str, Any]]
+    rotations: dict[int, int]
 
     def to_json(self) -> dict[str, Any]:
         return {
             "document_id": self.document_id,
             "revision": self.revision,
             "strokes": self.strokes,
+            # JSON has no numbers for names: page numbers as text.
+            "rotations": {str(page): turn for page, turn in sorted(self.rotations.items())},
         }
 
 
@@ -89,12 +101,14 @@ class InkStore:
         document = self._documents.get(document_id)
         path = self._workspace.resolve_inside(self.path(document_id))
         if not path.is_file():
-            return Ink(document_id, None, [])
+            return Ink(document_id, None, [], {})
         text = path.read_text(encoding="utf-8")
         try:
             payload = json.loads(text)
             raw = payload["strokes"]
-        except (json.JSONDecodeError, KeyError, TypeError) as exc:
+            # Absent from a file written before pages could be turned.
+            turned = payload.get("rotations", {})
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
             # Said, rather than read as empty: the next save would then replace
             # a file that a merge or an editor damaged, and whatever is in it.
             raise InvalidInput(
@@ -102,7 +116,12 @@ class InkStore:
                 f"{FILENAME} is not what Litmark wrote.",
                 document_id=document_id,
             ) from exc
-        return Ink(document_id, revision_of(text), validate_strokes(raw, document.page_count))
+        return Ink(
+            document_id,
+            revision_of(text),
+            validate_strokes(raw, document.page_count),
+            validate_rotations(turned, document.page_count),
+        )
 
     def write(
         self,
@@ -110,8 +129,13 @@ class InkStore:
         strokes: Sequence[Any],
         *,
         expected_revision: str | None,
+        rotations: Any = None,
     ) -> str:
         """Replace a paper's strokes, if they are still as the writer read them.
+
+        ``rotations`` replaces its pages' turns with them. Left out — by a
+        window opened before pages could be turned, which knows of none — the
+        turns stay as they are.
 
         Returns the new revision. No snapshot is kept in ``.research/history/``
         and no row in the record of edits: ink is saved every few strokes, and
@@ -119,7 +143,12 @@ class InkStore:
         """
         document = self._documents.get(document_id)
         clean = validate_strokes(strokes, document.page_count)
-        text = serialize(document.sha256, clean)
+        turned = (
+            self.read(document_id).rotations
+            if rotations is None
+            else validate_rotations(rotations, document.page_count)
+        )
+        text = serialize(document.sha256, clean, turned)
         try:
             revision, _previous = self._workspace.write_versioned(
                 self.path(document_id),
@@ -139,7 +168,8 @@ class InkStore:
 
     def annotated_pdf(self, document_id: str, pdf_path: Path) -> bytes:
         """A copy of the paper with its ink on it. The file at ``pdf_path`` is only read."""
-        return annotated_pdf(pdf_path.read_bytes(), self.read(document_id).strokes)
+        ink = self.read(document_id)
+        return annotated_pdf(pdf_path.read_bytes(), ink.strokes, ink.rotations)
 
 
 # ------------------------------------------------------------ validation
@@ -160,6 +190,31 @@ def validate_strokes(raw: Any, page_count: int | None = None) -> list[dict[str, 
         seen.add(stroke["id"])
         strokes.append(stroke)
     return strokes
+
+
+def validate_rotations(raw: Any, page_count: int | None = None) -> dict[int, int]:
+    """The turns of a paper's pages, as they are stored: only the pages not upright.
+
+    Page numbers come as text, JSON having no other names. An upright page
+    (``0``) is not kept; a turn that is not a quarter is refused.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise InvalidInput("The turns of the pages must be given by page number.")
+    turned: dict[int, int] = {}
+    for key, value in raw.items():
+        try:
+            page = int(key)
+        except (TypeError, ValueError):
+            raise InvalidInput(f"{key!r} is not a page number.") from None
+        if page < 1 or (page_count is not None and page > page_count):
+            raise InvalidInput(f"Page {page} is not a page of this paper.")
+        if isinstance(value, bool) or not isinstance(value, int) or value % 360 not in (0, *TURNS):
+            raise InvalidInput(f"Page {page} is turned by {value!r}: a page turns by quarters.")
+        if value % 360:
+            turned[page] = value % 360
+    return dict(sorted(turned.items()))
 
 
 def _validate_stroke(item: Any, index: int, page_count: int | None) -> dict[str, Any]:
@@ -254,8 +309,16 @@ def _unit(value: float) -> float:
     return round(min(1.0, max(0.0, value)), 4)
 
 
-def serialize(document_sha256: str, strokes: Sequence[dict[str, Any]]) -> str:
-    """The file's text: one stroke to a line, so a diff shows the strokes that changed."""
+def serialize(
+    document_sha256: str,
+    strokes: Sequence[dict[str, Any]],
+    rotations: dict[int, int] | None = None,
+) -> str:
+    """The file's text: one stroke to a line, so a diff shows the strokes that changed.
+
+    The pages' turns are a line of their own before the strokes, and only
+    where a page is turned: a paper with none has the file it always had.
+    """
     head = json.dumps(
         {
             "version": SCHEMA_VERSION,
@@ -268,14 +331,26 @@ def serialize(document_sha256: str, strokes: Sequence[dict[str, Any]]) -> str:
         "    " + json.dumps(stroke, separators=(",", ":"), ensure_ascii=True) for stroke in strokes
     )
     body = f"[\n{lines}\n  ]" if strokes else "[]"
-    return f'{head[:-2]},\n  "strokes": {body}\n}}\n'
+    turned = ""
+    if rotations:
+        named = {str(page): turn for page, turn in sorted(rotations.items())}
+        turned = f',\n  "rotations": {json.dumps(named, separators=(", ", ": "))}'
+    return f'{head[:-2]}{turned},\n  "strokes": {body}\n}}\n'
 
 
 # ---------------------------------------------------------------- export
 
 
-def annotated_pdf(data: bytes, strokes: Sequence[dict[str, Any]]) -> bytes:
+def annotated_pdf(
+    data: bytes,
+    strokes: Sequence[dict[str, Any]],
+    rotations: dict[int, int] | None = None,
+) -> bytes:
     """The PDF in ``data`` with one ``/Ink`` annotation for each stroke.
+
+    A page in ``rotations`` is turned in the copy, as it is read here. The
+    strokes are placed first, on the page as the PDF has it — which is what
+    their coordinates are of — and turn with it.
 
     Annotations rather than marks drawn into the page: another application
     shows them, and can still move or delete them. Each carries an appearance
@@ -302,6 +377,9 @@ def annotated_pdf(data: bytes, strokes: Sequence[dict[str, Any]]) -> bytes:
             for stroke in sorted(on_page, key=lambda item: item["tool"] == PEN):
                 make = _highlight_annotation if stroke["tool"] == TEXT else _ink_annotation
                 writer.add_annotation(number - 1, make(writer, stroke, placing))
+        for number, turn in sorted((rotations or {}).items()):
+            if 1 <= number <= len(writer.pages):
+                writer.pages[number - 1].rotate(turn)
         out = io.BytesIO()
         writer.write(out)
     except PyPdfError as exc:
