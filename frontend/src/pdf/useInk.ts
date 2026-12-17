@@ -8,6 +8,10 @@
  * server refuses it, and what was done here is done again on what the other
  * window saved (`rebase` in `ink.ts`), then saved. The same happens when the
  * server says the ink has moved while nothing here was waiting.
+ *
+ * The pages turned on their sides are kept with the ink and saved with it,
+ * the same way: a page turned here keeps its turn over what another window
+ * saved, and every other page takes theirs.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
@@ -25,6 +29,16 @@ import {
   type InkHistory,
   type Stroke,
 } from './ink'
+import {
+  NO_TURNS,
+  readTurns,
+  rebaseTurns,
+  sameTurns,
+  turnedOnce,
+  turnOf,
+  withTurn,
+  type Turns,
+} from './turn'
 
 /** After the last change, so that a word written in one go is one save. */
 const SAVE_DELAY_MS = 800
@@ -43,6 +57,8 @@ export interface InkNews {
 
 export interface InkState {
   strokes: Stroke[]
+  /** The pages turned on their sides. */
+  turns: Turns
   /** `unavailable`: the ink could not be read, so none is shown and none is saved over it. */
   status: 'loading' | 'ready' | 'unavailable'
   /** Why, when it is unavailable. */
@@ -55,6 +71,8 @@ export interface InkState {
   erase: (ids: string[]) => void
   undo: () => void
   redo: () => void
+  /** Turn a page a quarter clockwise. */
+  turn: (page: number) => void
   /** Whether there are strokes here that the server does not have yet. */
   waiting: () => boolean
   /** Save what is waiting, now. Resolves once the server has it, or has refused. */
@@ -67,6 +85,8 @@ class Session {
   saved: Stroke[] = []
   revision: string | null = null
   local: Stroke[] = []
+  savedTurns: Turns = NO_TURNS
+  turns: Turns = NO_TURNS
   history: InkHistory = NO_HISTORY
   ready = false
   closed = false
@@ -79,7 +99,10 @@ class Session {
   ) {}
 
   get dirty(): boolean {
-    return this.ready && !sameStrokes(this.local, this.saved)
+    return (
+      this.ready &&
+      (!sameStrokes(this.local, this.saved) || !sameTurns(this.turns, this.savedTurns))
+    )
   }
 
   change(change: InkChange, history: InkHistory): void {
@@ -103,9 +126,11 @@ class Session {
   }
 
   /** Take in what another window saved, keeping what was done here since. */
-  private adopt(theirs: Stroke[], revision: string | null): void {
+  private adopt(theirs: Stroke[], theirTurns: Turns, revision: string | null): void {
     this.local = rebase(this.saved, this.local, theirs)
     this.saved = theirs
+    this.turns = rebaseTurns(this.savedTurns, this.turns, theirTurns)
+    this.savedTurns = theirTurns
     this.revision = revision
     this.show(this, false)
   }
@@ -120,7 +145,7 @@ class Session {
     try {
       const theirs = await api.ink(this.documentId)
       if (this.closed || theirs.revision === this.revision) return
-      this.adopt(theirs.strokes, theirs.revision)
+      this.adopt(theirs.strokes, readTurns(theirs.rotations), theirs.revision)
       if (this.dirty) this.schedule(SAVE_DELAY_MS)
     } catch {
       /* The next save, or the next news, reads it again. */
@@ -136,6 +161,7 @@ class Session {
     }
     if (!this.dirty) return Promise.resolve()
     const sending = this.local
+    const turned = this.turns
     const small = JSON.stringify(sending).length < KEEPALIVE_LIMIT
     let refused = false
     this.saving = (async () => {
@@ -143,10 +169,12 @@ class Session {
         const { revision } = await api.saveInk(
           this.documentId,
           sending,
+          turned,
           this.revision,
           leaving && small,
         )
         this.saved = sending
+        this.savedTurns = turned
         this.revision = revision
         this.show(this, false)
       } catch (error) {
@@ -154,7 +182,7 @@ class Session {
         // Another window saved first. Put what was done here on what it saved.
         refused = true
         const theirs = await api.ink(this.documentId)
-        this.adopt(theirs.strokes, theirs.revision)
+        this.adopt(theirs.strokes, readTurns(theirs.rotations), theirs.revision)
       }
     })()
       .catch(() => {
@@ -185,6 +213,7 @@ class Session {
 
 export function useInk(documentId: string, news: InkNews | null): InkState {
   const [strokes, setStrokes] = useState<Stroke[]>([])
+  const [turns, setTurns] = useState<Turns>(NO_TURNS)
   const [history, setHistory] = useState<InkHistory>(NO_HISTORY)
   const [status, setStatus] = useState<InkState['status']>('loading')
   const [problem, setProblem] = useState<string | null>(null)
@@ -195,11 +224,13 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
     const current = new Session(documentId, (from, failed) => {
       if (session.current !== from) return
       setStrokes(from.local)
+      setTurns(from.turns)
       setHistory(from.history)
       setUnsaved(failed)
     })
     session.current = current
     setStrokes([])
+    setTurns(NO_TURNS)
     setHistory(NO_HISTORY)
     setStatus('loading')
     setProblem(null)
@@ -210,9 +241,12 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
         if (current.closed) return
         current.saved = ink.strokes
         current.local = ink.strokes
+        current.savedTurns = readTurns(ink.rotations)
+        current.turns = current.savedTurns
         current.revision = ink.revision
         current.ready = true
         setStrokes(ink.strokes)
+        setTurns(current.turns)
         setStatus('ready')
       },
       (error: unknown) => {
@@ -261,8 +295,17 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
     current.changed()
   }, [])
 
+  const turn = useCallback((page: number): void => {
+    const current = session.current
+    if (!current?.ready) return
+    current.turns = withTurn(current.turns, page, turnedOnce(turnOf(current.turns, page)))
+    current.changed()
+  }, [])
+
   return {
     strokes,
+    turns,
+    turn,
     status,
     problem,
     unsaved,

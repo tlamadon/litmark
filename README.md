@@ -1190,6 +1190,26 @@ every machine the project syncs to.
   like show them and can still move or delete them. The PDF in the project is
   never written to: references are pinned to its hash.
 
+### Turning a page on its side
+
+A table set across the page, or a figure that reads from the margin, is read
+with the head on one side. **⟳**, in the line of tools, turns the page most in
+view a quarter clockwise; press again for the next quarter, and a fourth time
+has it upright. A second press is for the same page, even where the page
+after it is by then the one most in view.
+
+- **The page turns whole**: its ink, the passages cited on it, what a search
+  found, its links. The pen draws where it is put on the page as it is shown,
+  and text is selected and marked along its lines.
+- **On its side a page is drawn as wide as the others**, and so smaller: it
+  stays in the column, and can be zoomed like any page.
+- **It is how the page is read, not a change to it.** The turn is kept beside
+  the ink, in `documents/<id>/ink.json`, as `"rotations": {"7": 90}`, and
+  travels with it; strokes and references stay in the coordinates of the page
+  as the PDF has it, so nothing kept about a page is moved by turning it.
+  **Download with ink** gives a copy with those pages turned; the PDF in the
+  project is not written to. The small pages of the overview stay upright.
+
 ### Copying a piece of a page
 
 Two more tools in that line take nothing to the page and something from it:

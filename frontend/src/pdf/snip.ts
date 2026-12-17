@@ -18,6 +18,7 @@
 
 import type { PDFPageProxy } from 'pdfjs-dist'
 
+import { sideways, type Turn } from './turn'
 import {
   HIGHLIGHTER_OPACITY,
   rectsPath,
@@ -115,12 +116,15 @@ export function snipScale(width: number, height: number): number {
 /**
  * The picture of what an outline marks off on a page, as a PNG: the page
  * drawn again inside the outline's bounds, the strokes on that page over it,
- * and white wherever the outline does not reach.
+ * and white wherever the outline does not reach. A page turned on its side
+ * to be read gives a picture turned the same way: what was marked off is
+ * pasted as it was seen.
  */
 export async function snipImage(
   page: PDFPageProxy,
   strokes: readonly Stroke[],
   outline: readonly Point[],
+  turn: Turn = 0,
 ): Promise<Blob> {
   const whole = page.getViewport({ scale: 1 })
   const [x0, y0, x1, y1] = boundsOf(outline)
@@ -181,8 +185,20 @@ export async function snipImage(
   out.setTransform(1, 0, 0, 1, 0, 0)
   out.drawImage(drawn, 0, 0)
 
+  let picture = cut
+  if (turn !== 0) {
+    picture = document.createElement('canvas')
+    picture.width = sideways(turn) ? height : width
+    picture.height = sideways(turn) ? width : height
+    const turned = picture.getContext('2d', { alpha: false })
+    if (!turned) throw new Error('This browser gave no canvas to draw on.')
+    turned.translate(picture.width / 2, picture.height / 2)
+    turned.rotate((turn * Math.PI) / 180)
+    turned.drawImage(cut, -width / 2, -height / 2)
+  }
+
   return new Promise<Blob>((resolve, reject) => {
-    cut.toBlob(
+    picture.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be made.'))),
       'image/png',
     )

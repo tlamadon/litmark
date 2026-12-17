@@ -51,6 +51,7 @@ import {
   type SnipTool,
 } from './snip'
 import { markBetween, placeAt, runsOf, type TextPlace, type TextRun } from './textMark'
+import { frameOf, fromView, rectToView, turnedSize, type PageFrame, type Turn } from './turn'
 
 /** What is in hand: something that draws, the eraser, or something that marks a piece off. */
 export type InkMode = InkTool | 'eraser' | SnipTool
@@ -107,9 +108,11 @@ export const stylusGuard = (): StylusGuard => guard
 
 export interface InkLayerProps {
   pageNumber: number
-  /** The page's size on screen, in pixels. */
+  /** The page's size on screen, in pixels: the upright page's, however it is turned. */
   width: number
   height: number
+  /** How the page is turned. The layer is turned with it, and reads the window turned back. */
+  turn?: Turn
   /** The strokes on this page. */
   strokes: Stroke[]
   /** What is in hand; null when nothing is, and the layer is only a picture. */
@@ -143,6 +146,7 @@ const NOTHING_ERASED: ReadonlySet<string> = new Set()
 export function InkLayer(props: InkLayerProps) {
   const { width, height, mode } = props
   const snip = props.snip ?? null
+  const turn = props.turn ?? 0
   const layer = useRef<HTMLDivElement | null>(null)
   const livePen = useRef<SVGPathElement | null>(null)
   const liveMarker = useRef<SVGPathElement | null>(null)
@@ -218,13 +222,20 @@ export function InkLayer(props: InkLayerProps) {
     if (mode === null) panning.current = null
   }, [mode === null])
 
-  /** Where on the page a pointer is, as fractions of it. */
-  const place = (event: PointerEvent, box = layer.current!.getBoundingClientRect()): Point => [
-    (event.clientX - box.left) / box.width,
-    (event.clientY - box.top) / box.height,
-  ]
+  /** The window read as this page, upright: where the layer is now, and how it is turned. */
+  const frameNow = (): PageFrame =>
+    frameOf(layer.current!.getBoundingClientRect(), width, height, latest.current.turn ?? 0)
 
-  /** What the rectangle or the lasso has marked off so far. */
+  /** Where on the page a pointer is, as fractions of it. */
+  const place = (event: PointerEvent, frame = frameNow()): Point => {
+    const [x, y] = frame.point(event.clientX, event.clientY)
+    return [x / width, y / height]
+  }
+
+  /**
+   * What the rectangle or the lasso has marked off so far. A rectangle's
+   * sides run with the window's, and so with the page's however it is turned.
+   */
   const outlineOf = (current: Gesture): Point[] =>
     current.mode === 'rect'
       ? rectOutline(current.points[0]!, current.points[current.points.length - 1]!)
@@ -240,9 +251,10 @@ export function InkLayer(props: InkLayerProps) {
   const markTo = (current: Gesture, event: PointerEvent): void => {
     const held = current.text
     if (!held || !held.from) return
-    const to = placeAt(held.runs, [event.clientX, event.clientY])
+    const frame = frameNow()
+    const to = placeAt(held.runs, frame.point(event.clientX, event.clientY), frame)
     if (!to) return
-    const mark = markBetween(held.runs, held.from, to, layer.current!.getBoundingClientRect())
+    const mark = markBetween(held.runs, held.from, to, frame.page, frame)
     held.rects = mark.rects
     held.words = mark.text
     liveText.current?.setAttribute('d', rectsPath(held.rects, width, height))
@@ -284,10 +296,14 @@ export function InkLayer(props: InkLayerProps) {
       if (latest.current.snip) latest.current.onSnip?.(null)
     } else if (mode === 'text') {
       // The text of the page under the ink, read as the pen comes down.
-      const runs = runsOf(layer.current?.parentElement?.querySelector('.pdf-text-layer') ?? null)
+      const frame = frameNow()
+      const runs = runsOf(
+        layer.current?.parentElement?.querySelector('.pdf-text-layer') ?? null,
+        frame,
+      )
       gesture.current.text = {
         runs,
-        from: placeAt(runs, [event.clientX, event.clientY]),
+        from: placeAt(runs, frame.point(event.clientX, event.clientY), frame),
         rects: [],
         words: '',
       }
@@ -315,9 +331,9 @@ export function InkLayer(props: InkLayerProps) {
     // Every place the pen was since the last frame, not only the latest.
     const reports = event.getCoalescedEvents?.() ?? []
     const steps = reports.length > 0 ? reports : [event]
-    const box = layer.current!.getBoundingClientRect()
+    const frame = frameNow()
     for (const report of steps) {
-      const at = place(report, box)
+      const at = place(report, frame)
       if (current.mode === 'eraser') rub(current.points[current.points.length - 1]!, at)
       current.points.push(at)
     }
@@ -472,6 +488,7 @@ export function InkLayer(props: InkLayerProps) {
           pageNumber={props.pageNumber}
           width={width}
           height={height}
+          turn={turn}
           image={props.snipImage}
           onDone={() => props.onSnip?.(null)}
         />
@@ -489,6 +506,7 @@ interface SnipActionsProps {
   pageNumber: number
   width: number
   height: number
+  turn: Turn
   image: (outline: Point[]) => Promise<Blob>
   onDone: () => void
 }
@@ -547,9 +565,12 @@ function SnipActions(props: SnipActionsProps) {
     }, failed)
   }
 
-  const [, y0, x1, y1] = boundsOf(props.outline)
-  // Under the piece, or over it where the page ends first.
-  const below = y1 * props.height + 40 < props.height
+  // Under the piece's corner as the page is shown, or over it where the page
+  // ends first — and upright there, on a page that is turned under it.
+  const [, top, right, bottom] = rectToView(boundsOf(props.outline), props.turn)
+  const room = turnedSize({ width: props.width, height: props.height }, props.turn)
+  const below = bottom * room.height + 40 < room.height
+  const [cornerX, cornerY] = fromView([right, below ? bottom : top], props.turn)
   return (
     <>
       {shown !== null &&
@@ -585,10 +606,10 @@ function SnipActions(props: SnipActionsProps) {
         role="toolbar"
         aria-label="The piece marked off"
         style={{
-          right: `${Math.max(0, (1 - x1) * props.width)}px`,
-          ...(below
-            ? { top: `${y1 * props.height + 6}px` }
-            : { bottom: `${(1 - y0) * props.height + 6}px` }),
+          left: `${cornerX * props.width}px`,
+          top: `${cornerY * props.height}px`,
+          transformOrigin: '0 0',
+          transform: `rotate(${-props.turn}deg) translate(-100%, ${below ? '6px' : 'calc(-100% - 6px)'})`,
         }}
         // Its buttons are pressed, not drawn on.
         onPointerDown={(event) => event.stopPropagation()}

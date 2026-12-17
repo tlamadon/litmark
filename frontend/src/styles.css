@@ -2470,6 +2470,14 @@ button.tag:hover {
    narrow panel fits them all: nothing here is wider than a button. */
 .ink-bar {
   background: var(--code-bg);
+  /* In a narrow panel the tools take a second line rather than run off the
+     first: the bar is as tall as they need. */
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--bar);
+  row-gap: 0.25rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
 }
 
 /* What the tool is dipped in, under its picture. */
@@ -2662,6 +2670,15 @@ button.tag:hover {
   background: #fff;
   line-height: 0;
   flex: none;
+}
+
+/* The page as the PDF has it, laid into the room the page takes: turned, when
+   the page is turned on its side to be read. */
+.pdf-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
 }
 
 /* A page not yet rasterised keeps its size, so the scrollbar stays honest. */
