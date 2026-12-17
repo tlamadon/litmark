@@ -18,8 +18,14 @@
  *
  * A finger's scrolling is done here rather than left to the browser, which
  * would scroll for the pen as well; see `stylusGuard`.
+ *
+ * The rectangle and the lasso draw nothing that is kept. They mark a piece of
+ * the page off, and the piece stays marked, with what can be done with it
+ * beside it — copied as a picture, or saved as one — until something else is
+ * marked off or the tool is put down (see `snip.ts`).
  */
 
+import { createPortal } from 'preact/compat'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import {
@@ -35,10 +41,19 @@ import {
   type Rect,
   type Stroke,
 } from './ink'
+import {
+  boundsOf,
+  isSnipTool,
+  onPage,
+  outlinePath,
+  rectOutline,
+  worthSnipping,
+  type SnipTool,
+} from './snip'
 import { markBetween, placeAt, runsOf, type TextPlace, type TextRun } from './textMark'
 
-/** What is in hand: something that draws, or the eraser. */
-export type InkMode = InkTool | 'eraser'
+/** What is in hand: something that draws, the eraser, or something that marks a piece off. */
+export type InkMode = InkTool | 'eraser' | SnipTool
 
 /** A stroke's width for each tool that draws a line, as a fraction of the page's width. */
 export const TOOL_WIDTH: Record<LineTool, number> = { pen: 0.0025, highlighter: 0.022 }
@@ -103,6 +118,15 @@ export interface InkLayerProps {
   color: string
   onDraw: (stroke: Stroke) => void
   onErase: (ids: string[]) => void
+  /**
+   * The piece of this page that is marked off, if one is: its outline. With
+   * the two below, left out where the layer is only a picture.
+   */
+  snip?: Point[] | null
+  /** A piece was marked off, or — null — let go of. */
+  onSnip?: (outline: Point[] | null) => void
+  /** The picture of what an outline marks off: the page and its ink. */
+  snipImage?: (outline: Point[]) => Promise<Blob>
 }
 
 interface Gesture {
@@ -118,10 +142,12 @@ const NOTHING_ERASED: ReadonlySet<string> = new Set()
 
 export function InkLayer(props: InkLayerProps) {
   const { width, height, mode } = props
+  const snip = props.snip ?? null
   const layer = useRef<HTMLDivElement | null>(null)
   const livePen = useRef<SVGPathElement | null>(null)
   const liveMarker = useRef<SVGPathElement | null>(null)
   const liveText = useRef<SVGPathElement | null>(null)
+  const liveSnip = useRef<SVGPathElement | null>(null)
   const gesture = useRef<Gesture | null>(null)
   /** A finger moving the paper, where the browser has been told not to: its last place. */
   const panning = useRef<{ pointer: number; x: number; y: number } | null>(null)
@@ -176,9 +202,15 @@ export function InkLayer(props: InkLayerProps) {
       livePen.current?.removeAttribute('d')
       liveMarker.current?.removeAttribute('d')
       liveText.current?.removeAttribute('d')
+      liveSnip.current?.removeAttribute('d')
       rubbed.current = new Set()
       setErased(NOTHING_ERASED)
     }
+  }, [mode])
+
+  // A piece stays marked off only while what marked it is in hand.
+  useEffect(() => {
+    if (!isSnipTool(mode) && latest.current.snip) latest.current.onSnip?.(null)
   }, [mode])
 
   // With no tool in hand there is no finger to move the paper for.
@@ -191,6 +223,12 @@ export function InkLayer(props: InkLayerProps) {
     (event.clientX - box.left) / box.width,
     (event.clientY - box.top) / box.height,
   ]
+
+  /** What the rectangle or the lasso has marked off so far. */
+  const outlineOf = (current: Gesture): Point[] =>
+    current.mode === 'rect'
+      ? rectOutline(current.points[0]!, current.points[current.points.length - 1]!)
+      : current.points.map(onPage)
 
   const liveOf = (tool: InkMode): SVGPathElement | null =>
     tool === 'highlighter' ? liveMarker.current : tool === 'pen' ? livePen.current : null
@@ -241,7 +279,10 @@ export function InkLayer(props: InkLayerProps) {
     const at = place(event)
     gesture.current = { pointer: event.pointerId, mode, points: [at] }
     if (mode === 'eraser') rub(at, at)
-    else if (mode === 'text') {
+    else if (isSnipTool(mode)) {
+      // One piece at a time: marking another off lets go of the last.
+      if (latest.current.snip) latest.current.onSnip?.(null)
+    } else if (mode === 'text') {
       // The text of the page under the ink, read as the pen comes down.
       const runs = runsOf(layer.current?.parentElement?.querySelector('.pdf-text-layer') ?? null)
       gesture.current.text = {
@@ -281,7 +322,9 @@ export function InkLayer(props: InkLayerProps) {
       current.points.push(at)
     }
     if (current.mode === 'eraser') current.points = current.points.slice(-1)
-    else liveOf(current.mode)?.setAttribute('d', strokePath(current.points, width, height))
+    else if (isSnipTool(current.mode)) {
+      liveSnip.current?.setAttribute('d', outlinePath(outlineOf(current), width, height))
+    } else liveOf(current.mode)?.setAttribute('d', strokePath(current.points, width, height))
   }
 
   const finish = (event: PointerEvent, keep: boolean): void => {
@@ -294,6 +337,17 @@ export function InkLayer(props: InkLayerProps) {
       if (rubbed.current.size > 0) latest.current.onErase([...rubbed.current])
       rubbed.current = new Set()
       setErased(NOTHING_ERASED)
+      return
+    }
+    if (isSnipTool(current.mode)) {
+      liveSnip.current?.removeAttribute('d')
+      if (!keep) return
+      const outline =
+        current.mode === 'rect'
+          ? outlineOf(current)
+          : tidy(current.points, SIMPLIFY_PX / width, height / width).map(onPage)
+      // A pen put down and lifted where it was marks nothing off.
+      if (worthSnipping(outline, height / width)) latest.current.onSnip?.(outline)
       return
     }
     if (current.mode === 'text') {
@@ -399,6 +453,167 @@ export function InkLayer(props: InkLayerProps) {
           />
         </svg>
       ))}
+      {(isSnipTool(mode) || snip !== null) && (
+        <svg
+          class="snip"
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          aria-hidden="true"
+        >
+          {snip !== null && <path class="marked" d={outlinePath(snip, width, height)} />}
+          <path ref={liveSnip} class="live" />
+        </svg>
+      )}
+      {snip !== null && props.snipImage && (
+        <SnipActions
+          key={snip.map((point) => point.join(',')).join(' ')}
+          outline={snip}
+          pageNumber={props.pageNumber}
+          width={width}
+          height={height}
+          image={props.snipImage}
+          onDone={() => props.onSnip?.(null)}
+        />
+      )}
     </div>
+  )
+}
+
+/** Where the clipboard takes a picture: a page served over HTTPS or from this machine. */
+const canCopyPictures = (): boolean =>
+  typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function'
+
+interface SnipActionsProps {
+  outline: Point[]
+  pageNumber: number
+  width: number
+  height: number
+  image: (outline: Point[]) => Promise<Blob>
+  onDone: () => void
+}
+
+/**
+ * What can be done with the piece marked off, under its corner: copy it, save
+ * it, let go of it.
+ *
+ * The picture is asked for when a button is pressed and not before. Copying
+ * hands the clipboard a promise of it there and then, in the press itself:
+ * Safari takes nothing for the clipboard that was not offered in one. Where
+ * the clipboard takes no pictures — a page not served over HTTPS — the
+ * picture is shown by itself over the window, to be saved, with why. A
+ * press-and-hold there is no way round: on an iPad it took a word the
+ * tablet read in the picture, not the picture.
+ */
+function SnipActions(props: SnipActionsProps) {
+  const [said, setSaid] = useState<string | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  const made = useRef<Promise<Blob> | null>(null)
+  const urls = useRef<string[]>([])
+  useEffect(() => () => urls.current.forEach((url) => URL.revokeObjectURL(url)), [])
+
+  const picture = (): Promise<Blob> => (made.current ??= props.image(props.outline))
+  const urlOf = (blob: Blob): string => {
+    const url = URL.createObjectURL(blob)
+    urls.current.push(url)
+    return url
+  }
+  const failed = (error: unknown): void =>
+    setSaid(error instanceof Error ? error.message : 'The picture could not be made.')
+
+  const copy = (): void => {
+    setSaid('Copying…')
+    const blob = picture()
+    const written = canCopyPictures()
+      ? navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      : Promise.reject(new Error('No clipboard for pictures here.'))
+    written.then(
+      () => setSaid('Copied'),
+      () =>
+        // Refused, or not there to ask: the picture itself, to copy by hand.
+        blob.then((made) => {
+          setShown(urlOf(made))
+          setSaid(null)
+        }, failed),
+    )
+  }
+
+  const save = (): void => {
+    picture().then((blob) => {
+      const link = document.createElement('a')
+      link.href = urlOf(blob)
+      link.download = `page-${props.pageNumber}.png`
+      link.click()
+    }, failed)
+  }
+
+  const [, y0, x1, y1] = boundsOf(props.outline)
+  // Under the piece, or over it where the page ends first.
+  const below = y1 * props.height + 40 < props.height
+  return (
+    <>
+      {shown !== null &&
+        createPortal(
+          <div
+            class="snip-sheet"
+            role="dialog"
+            aria-label="The piece of the page that was marked off"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setShown(null)
+            }}
+          >
+            <div class="snip-card">
+              <p>
+                This page is not served over HTTPS, so the browser lends it no clipboard.{' '}
+                <strong>Save</strong> the picture instead. Behind HTTPS, Copy copies.
+              </p>
+              <img class="snip-picture" src={shown} alt="The piece of the page that was marked off" />
+              <div class="snip-card-actions">
+                <button type="button" data-action="snip-sheet-save" onClick={save}>
+                  Save
+                </button>
+                <button type="button" data-action="snip-sheet-close" onClick={() => setShown(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+      <div
+        class="snip-actions"
+        role="toolbar"
+        aria-label="The piece marked off"
+        style={{
+          right: `${Math.max(0, (1 - x1) * props.width)}px`,
+          ...(below
+            ? { top: `${y1 * props.height + 6}px` }
+            : { bottom: `${(1 - y0) * props.height + 6}px` }),
+        }}
+        // Its buttons are pressed, not drawn on.
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        {said !== null && (
+          <span class="said" role="status">
+            {said}
+          </span>
+        )}
+        <button type="button" data-action="snip-copy" onClick={copy} title="Copy as a picture">
+          Copy
+        </button>
+        <button type="button" data-action="snip-save" onClick={save} title="Save as a picture">
+          Save
+        </button>
+        <button
+          type="button"
+          data-action="snip-close"
+          onClick={props.onDone}
+          title="Let go of it"
+          aria-label="Let go of the piece marked off"
+        >
+          ×
+        </button>
+      </div>
+    </>
   )
 }

@@ -1171,6 +1171,104 @@ describeOrSkip('the application in Firefox', () => {
     return true
   }
 
+  test('ink: the rectangle and the lasso mark a piece of the page off, and it is copied as a picture', async () => {
+    await showPaper()
+    await takeUpThePen()
+    const page = await script(
+      client,
+      `return Number(document.querySelector('.pdf-ink.drawing').closest('.pdf-page').dataset.page)`,
+    )
+    /** The piece marked off: where its outline is, as fractions of its page. */
+    const marked = `(() => {
+      const path = document.querySelector('.pdf-ink svg.snip path.marked')
+      if (!path) return null
+      const page = path.closest('.pdf-page').getBoundingClientRect()
+      const box = path.getBoundingClientRect()
+      return {
+        page: Number(path.closest('.pdf-page').dataset.page),
+        left: (box.left - page.left) / page.width,
+        top: (box.top - page.top) / page.height,
+        right: (box.right - page.left) / page.width,
+        bottom: (box.bottom - page.top) / page.height,
+      }
+    })()`
+    const near = (a, b) => Math.abs(a - b) < 0.012
+    const strokesBefore = (await script(client, `return ${strokesShown}`)).length
+
+    await click(client, '.ink-bar [data-tool="rect"]')
+    await waitFor(client, `!!document.querySelector('.pdf-ink.drawing.rect')`, { label: 'the rectangle to be in hand' })
+
+    // A finger marks nothing off, as it draws nothing.
+    await stroke(page, [[0.2, 0.2], [0.6, 0.4]], 'touch')
+    assert.equal(await script(client, `return ${marked}`), null, 'a touch marked a piece off')
+
+    // Dragged from the bottom-right corner: a rectangle all the same.
+    await stroke(page, [[0.6, 0.4], [0.4, 0.3], [0.2, 0.2]])
+    const piece = await waitFor(client, marked, { timeoutMs: 5000, label: 'the piece to be marked off' })
+    assert.equal(piece.page, page)
+    assert.ok(
+      near(piece.left, 0.2) && near(piece.top, 0.2) && near(piece.right, 0.6) && near(piece.bottom, 0.4),
+      `the rectangle is not where it was dragged: ${JSON.stringify(piece)}`,
+    )
+    assert.equal(
+      (await script(client, `return ${strokesShown}`)).length,
+      strokesBefore,
+      'marking a piece off left ink on the page',
+    )
+
+    // Copied where the browser lends its clipboard; shown by itself, to be
+    // saved, where it does not. A picture either way.
+    await click(client, '[data-action="snip-copy"]')
+    const outcome = await waitFor(
+      client,
+      `(() => {
+        const said = document.querySelector('.snip-actions .said')?.textContent ?? ''
+        const picture = document.querySelector('body > .snip-sheet .snip-picture')
+        if (said === 'Copied') return { copied: true }
+        if (picture && picture.complete && picture.naturalWidth > 0) {
+          const page = document.querySelector('.pdf-ink svg.snip').closest('.pdf-page').getBoundingClientRect()
+          return {
+            copied: false,
+            said: picture.closest('.snip-card').textContent,
+            shape: picture.naturalWidth / picture.naturalHeight,
+            asked: (0.4 * page.width) / (0.2 * page.height),
+            width: picture.naturalWidth,
+          }
+        }
+        return null
+      })()`,
+      { timeoutMs: 20000, label: 'the piece to be copied, or shown to be' },
+    )
+    if (!outcome.copied) {
+      assert.match(outcome.said, /not served over HTTPS/)
+      assert.ok(Math.abs(outcome.shape / outcome.asked - 1) < 0.02, `the picture is not the piece's shape: ${JSON.stringify(outcome)}`)
+      assert.ok(outcome.width >= 800, `the picture is no sharper than the screen: ${outcome.width}px wide`)
+      await click(client, '[data-action="snip-sheet-close"]')
+      await waitFor(client, `!document.querySelector('.snip-sheet')`, { label: 'the picture to be put away' })
+    }
+
+    // Escape lets go of the piece, and leaves the pen out.
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(client, `${marked} === null`, { label: 'the piece to be let go of' })
+    assert.ok(await script(client, `return !!document.querySelector('.pdf.inking')`), 'Escape put the pen away with a piece marked off')
+
+    // The lasso: what the line goes round, wherever it wanders.
+    await click(client, '.ink-bar [data-tool="lasso"]')
+    await waitFor(client, `!!document.querySelector('.pdf-ink.drawing.lasso')`, { label: 'the lasso to be in hand' })
+    await stroke(page, [[0.3, 0.5], [0.5, 0.45], [0.7, 0.55], [0.6, 0.7], [0.35, 0.65]])
+    const looped = await waitFor(client, marked, { timeoutMs: 5000, label: 'the lasso to mark a piece off' })
+    assert.ok(
+      near(looped.left, 0.3) && near(looped.top, 0.45) && near(looped.right, 0.7) && near(looped.bottom, 0.7),
+      `the lasso is not where it was drawn: ${JSON.stringify(looped)}`,
+    )
+    assert.ok(await script(client, `return !!document.querySelector('[data-action="snip-save"]')`))
+
+    // Taking up something that draws lets go of it.
+    await click(client, '.ink-bar [data-tool="pen"]')
+    await waitFor(client, `${marked} === null`, { label: 'the piece to go with the lasso' })
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  })
+
   test('ink: drawing selects no text and offers nothing for it; with the pen away, text is selected through the ink', async () => {
     await showPaper()
     const seen = `(() => ({
