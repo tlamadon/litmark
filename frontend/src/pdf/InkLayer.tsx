@@ -108,6 +108,8 @@ export const stylusGuard = (): StylusGuard => guard
 
 export interface InkLayerProps {
   pageNumber: number
+  /** The blank page this is, where it is one: what is drawn here is on it. */
+  sheet?: string
   /** The page's size on screen, in pixels: the upright page's, however it is turned. */
   width: number
   height: number
@@ -142,6 +144,8 @@ interface Gesture {
 }
 
 const NOTHING_ERASED: ReadonlySet<string> = new Set()
+/** Said of a stroke only where it is on a blank page. */
+const onSheet = (sheet: string | undefined): { sheet?: string } => (sheet ? { sheet } : {})
 
 export function InkLayer(props: InkLayerProps) {
   const { width, height, mode } = props
@@ -374,6 +378,7 @@ export function InkLayer(props: InkLayerProps) {
       latest.current.onDraw({
         id: newStrokeId(),
         page: latest.current.pageNumber,
+        ...onSheet(latest.current.sheet),
         tool: 'text',
         color: latest.current.color,
         rects: held.rects,
@@ -390,6 +395,7 @@ export function InkLayer(props: InkLayerProps) {
     latest.current.onDraw({
       id: newStrokeId(),
       page: latest.current.pageNumber,
+      ...onSheet(latest.current.sheet),
       tool: current.mode,
       color: latest.current.color,
       width: TOOL_WIDTH[current.mode],

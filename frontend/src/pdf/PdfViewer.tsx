@@ -45,6 +45,16 @@ import { SELECTION_SETTLES_MS, touchFirst } from '../touch'
 import { newStrokeId, type InkTool, type Point, type Stroke } from './ink'
 import { BarIcon, BarTitle } from '../PaneHead'
 import { InkLayer, type InkMode } from './InkLayer'
+import {
+  leafOfStroke,
+  leavesOf,
+  newSheetId,
+  turned,
+  withBlanksAfter,
+  withHidden,
+  withoutSheets,
+  type LeafKey,
+} from './pages'
 import { isSnipTool, snipImage } from './snip'
 import { linkAt, linksOf, pointOf, type LinkAnnotation, type PageLink } from './links'
 import { Overview } from './Overview'
@@ -264,7 +274,7 @@ export function PdfViewer(props: PdfViewerProps) {
   const [drawingTool, setDrawingTool] = useState<InkTool>('pen')
   // The piece of a page marked off with the rectangle or the lasso: one at a
   // time in the whole paper, so it is held here and not by its page.
-  const [snip, setSnip] = useState<{ page: number; outline: Point[] } | null>(null)
+  const [snip, setSnip] = useState<{ page: LeafKey; outline: Point[] } | null>(null)
   const ink = useInk(props.document.document_id, props.inkNews ?? null)
 
   // Finding a phrase in the paper: whether the line for it is out, what is
@@ -286,6 +296,12 @@ export function PdfViewer(props: PdfViewerProps) {
   // The pages turned on their sides, for what is asked outside a render.
   const turnsNow = useRef(ink.turns)
   turnsNow.current = ink.turns
+  // The pages put out of the way are not among those read. One of them that
+  // something leads to — a citation, a link, a place found — is shown all the
+  // same, for as long as the paper is open: it is still a page of the paper.
+  const [revealed, setRevealed] = useState<ReadonlySet<number>>(new Set())
+  const hiddenNow = useRef<ReadonlySet<LeafKey>>(new Set())
+  hiddenNow.current = useMemo(() => new Set(ink.layout.hidden), [ink.layout.hidden])
 
   /**
    * Report the page occupying most of the viewport.
@@ -571,7 +587,16 @@ export function PdfViewer(props: PdfViewerProps) {
     (page: number, at: number | null = null, where: 'middle' | 'top' = 'middle') => {
       const node = pageNodes.current.get(page)
       const root = scroller.current
-      if (!node) return
+      if (!node) {
+        // Out of the way, and led to: shown, and gone to once it is there.
+        if (hiddenNow.current.has(page)) {
+          setRevealed((before) => (before.has(page) ? before : new Set(before).add(page)))
+          window.setTimeout(() => {
+            if (pageNodes.current.has(page)) scrollToPage(page, at, where)
+          }, 80)
+        }
+        return
+      }
       if (at === null || !root) {
         node.scrollIntoView({ block: 'start', behavior: 'auto' })
         return
@@ -782,13 +807,18 @@ export function PdfViewer(props: PdfViewerProps) {
   // Each page's strokes, the same list for as long as they are the same
   // strokes: a page whose ink has not changed is not drawn again for a stroke
   // on another.
-  const pageStrokes = useRef<Map<number, Stroke[]>>(new Map())
+  // Every page in the order they are read: the blank ones among those of the
+  // PDF, and the ones put out of the way, which only the overview shows.
+  const leaves = useMemo(() => leavesOf(sizes.length, ink.layout), [sizes.length, ink.layout])
+  const pageStrokes = useRef<Map<LeafKey, Stroke[]>>(new Map())
   const strokesByPage = useMemo(() => {
-    const grouped = new Map<number, Stroke[]>()
+    // By the page each is on: one of the PDF, or a blank one.
+    const grouped = new Map<LeafKey, Stroke[]>()
     for (const stroke of ink.strokes) {
-      const list = grouped.get(stroke.page)
+      const leaf = leafOfStroke(stroke)
+      const list = grouped.get(leaf)
       if (list) list.push(stroke)
-      else grouped.set(stroke.page, [stroke])
+      else grouped.set(leaf, [stroke])
     }
     for (const [page, list] of grouped) {
       const before = pageStrokes.current.get(page)
@@ -1226,7 +1256,7 @@ export function PdfViewer(props: PdfViewerProps) {
             disabled={!inkReady}
             onClick={() => {
               setTurning(turning ?? currentPage)
-              ink.turn(turning ?? currentPage)
+              ink.arrange((layout) => turned(layout, [turning ?? currentPage]))
             }}
             title={`Rotate page ${turning ?? currentPage} a quarter clockwise`}
             aria-label={`Rotate page ${turning ?? currentPage} a quarter clockwise`}
@@ -1240,7 +1270,10 @@ export function PdfViewer(props: PdfViewerProps) {
           )}
           <span class="spacer" />
           {/* Nothing drawn and no page turned, nothing to take away that the bar above does not give. */}
-          {(ink.strokes.length > 0 || Object.keys(ink.turns).length > 0) && (
+          {(ink.strokes.length > 0 ||
+            Object.keys(ink.turns).length > 0 ||
+            ink.layout.inserted.length > 0 ||
+            ink.layout.hidden.length > 0) && (
             <a
               class="download"
               data-action="download-ink"
@@ -1337,8 +1370,32 @@ export function PdfViewer(props: PdfViewerProps) {
       <div class="pdf-stage">
       <div class="pdf-scroll" ref={scroller}>
         {pdf &&
-          sizes.map((size, index) => {
-            const pageNumber = index + 1
+          leaves.map((leaf) => {
+            if (leaf.hidden && !(typeof leaf.key === 'number' && revealed.has(leaf.key))) return null
+            // A blank page is the size of the page it comes after.
+            const size = sizes[Math.max(1, leaf.page) - 1] ?? sizes[0]!
+            const onSnip = (outline: Point[] | null): void =>
+              setSnip(outline && { page: leaf.key, outline })
+            if (leaf.blank) {
+              return (
+                <BlankSheet
+                  key={leaf.key}
+                  sheet={String(leaf.key)}
+                  after={leaf.page}
+                  label={leaf.label}
+                  size={size}
+                  scale={scale}
+                  strokes={strokesByPage.get(leaf.key) ?? NO_STROKES}
+                  inkMode={mode}
+                  inkColor={inkColor}
+                  onDraw={ink.draw}
+                  onErase={ink.erase}
+                  snip={snip?.page === leaf.key ? snip.outline : null}
+                  onSnip={onSnip}
+                />
+              )
+            }
+            const pageNumber = leaf.page
             const turn = turnOf(ink.turns, pageNumber)
             return (
               <PdfPage
@@ -1349,6 +1406,7 @@ export function PdfViewer(props: PdfViewerProps) {
                 // On its side a page is drawn smaller, to be as wide as the rest.
                 scale={scale * turnedScale(size, turn)}
                 turn={turn}
+                out={leaf.hidden}
                 active={rendered.has(pageNumber)}
                 marks={marksByPage.get(pageNumber) ?? []}
                 finds={findsByPage.get(pageNumber) ?? NO_FINDS}
@@ -1358,7 +1416,7 @@ export function PdfViewer(props: PdfViewerProps) {
                 onDraw={ink.draw}
                 onErase={ink.erase}
                 snip={snip?.page === pageNumber ? snip.outline : null}
-                onSnip={(outline) => setSnip(outline && { page: pageNumber, outline })}
+                onSnip={onSnip}
                 onActivateMark={props.onActivateMark}
                 onSelection={captureSelection}
                 onFollow={follow}
@@ -1380,14 +1438,47 @@ export function PdfViewer(props: PdfViewerProps) {
           current={currentPage}
           marksByPage={marksByPage}
           strokesByPage={strokesByPage}
+          leaves={leaves}
           turns={ink.turns}
-          onTurn={inkReady ? ink.turn : undefined}
+          onTurn={inkReady ? (pages) => ink.arrange((layout) => turned(layout, pages)) : undefined}
+          onAddBlank={
+            inkReady
+              ? (pages) => {
+                  const ids = pages.map(() => newSheetId())
+                  ink.arrange((layout) => withBlanksAfter(layout, leavesOf(sizes.length, layout), pages, ids))
+                }
+              : undefined
+          }
+          onHide={
+            inkReady
+              ? (pages, hide) => {
+                  // A blank page with nothing written on it is taken out for
+                  // good: there is nothing of it to bring back.
+                  const empty = hide
+                    ? pages.filter(
+                        (page): page is string => typeof page === 'string' && !strokesByPage.has(page),
+                      )
+                    : []
+                  ink.arrange((layout) => withoutSheets(withHidden(layout, pages, hide), empty))
+                  // Put out of the way by hand, a page is no longer shown for having been led to.
+                  if (hide) setRevealed(new Set())
+                }
+              : undefined
+          }
           onPick={(page) => {
             setOverview(false)
             if (page === currentPage) return
             // A page chosen is a jump: where the reader was can be gone back to.
             props.onJump?.()
-            go(page)
+            if (typeof page === 'number') go(page)
+            else {
+              // A blank page has no number to go to: it is gone to as itself.
+              window.setTimeout(() => {
+                scroller.current
+                  ?.querySelector(`[data-sheet="${page}"]`)
+                  ?.scrollIntoView({ block: 'start', behavior: 'auto' })
+              }, 30)
+            }
           }}
           onClose={() => setOverview(false)}
         />
@@ -1404,6 +1495,8 @@ interface PdfPageProps {
   scale: number
   /** How the page is turned to be read. Everything on it turns with it. */
   turn: Turn
+  /** Put out of the way, and shown all the same because something led to it. */
+  out?: boolean
   active: boolean
   marks: PdfMark[]
   /** The places on this page that a search found. */
@@ -1571,7 +1664,8 @@ function PdfPage(props: PdfPageProps) {
 
   return (
     <div
-      class="pdf-page"
+      class={props.out ? 'pdf-page out' : 'pdf-page'}
+      title={props.out ? 'This page was taken out of the paper. It is shown because something led here.' : undefined}
       ref={host}
       data-page={props.pageNumber}
       style={{
@@ -1688,6 +1782,61 @@ function PdfPage(props: PdfPageProps) {
       ) : (
         !drawn && <span class="pdf-placeholder muted">{props.pageNumber}</span>
       )}
+    </div>
+  )
+}
+
+interface BlankSheetProps {
+  /** Its id: what a stroke on it names. */
+  sheet: string
+  /** The page of the PDF it comes after; 0 before the first. */
+  after: number
+  /** What it is called: `3a`. */
+  label: string
+  /** The size of the page it comes after, unscaled. */
+  size: { width: number; height: number }
+  scale: number
+  strokes: Stroke[]
+  inkMode: InkMode | null
+  inkColor: string
+  onDraw: (stroke: Stroke) => void
+  onErase: (ids: string[]) => void
+  snip: Point[] | null
+  onSnip: (outline: Point[] | null) => void
+}
+
+/**
+ * A blank page added to the paper, to write on: a page like the others to the
+ * pen, and nothing of the PDF's — no text, no links, nothing to draw from it.
+ * What is written on it names it, and it is called by the page it comes after.
+ */
+function BlankSheet(props: BlankSheetProps) {
+  const width = Math.floor(props.size.width * props.scale)
+  const height = Math.floor(props.size.height * props.scale)
+  return (
+    <div
+      class="pdf-page blank"
+      data-sheet={props.sheet}
+      data-label={props.label}
+      style={{ width: `${width}px`, height: `${height}px` }}
+    >
+      <span class="pdf-blank-label" aria-hidden="true">
+        {props.label}
+      </span>
+      <InkLayer
+        pageNumber={Math.max(1, props.after)}
+        sheet={props.sheet}
+        width={width}
+        height={height}
+        strokes={props.strokes}
+        mode={props.inkMode}
+        color={props.inkColor}
+        onDraw={props.onDraw}
+        onErase={props.onErase}
+        snip={props.snip}
+        onSnip={props.onSnip}
+        snipImage={(outline) => snipImage(props.size, props.strokes, outline)}
+      />
     </div>
   )
 }

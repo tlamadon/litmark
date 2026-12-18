@@ -118,6 +118,10 @@ class InkSave(BaseModel):
     # The pages turned on their sides, by page number. Not sent by a window
     # opened before pages could be turned: the turns then stay as they are.
     rotations: dict[str, int] | None = None
+    # The blank pages added to the paper, and the pages out of the way — pages
+    # of the PDF by number, blank ones by id. Left out, they stay as they are.
+    inserted: list[dict[str, Any]] | None = None
+    hidden: list[int | str] | None = None
 
 
 class MessageSend(BaseModel):
@@ -556,6 +560,8 @@ def build_router() -> APIRouter:
             body.strokes,
             expected_revision=body.expected_revision,
             rotations=body.rotations,
+            inserted=body.inserted,
+            hidden=body.hidden,
         )
         # Another window on the same paper — the desk beside the tablet — reads
         # the ink again.

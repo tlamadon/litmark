@@ -28,6 +28,12 @@ import {
   type Stroke,
 } from './ink'
 
+/** A blank page added to the paper: nothing on it but ink. Its size, in points. */
+export interface BlankPage {
+  width: number
+  height: number
+}
+
 /** What marks a piece off: two corners, or a line drawn round it. */
 export type SnipTool = 'rect' | 'lasso'
 
@@ -121,12 +127,13 @@ export function snipScale(width: number, height: number): number {
  * pasted as it was seen.
  */
 export async function snipImage(
-  page: PDFPageProxy,
+  page: PDFPageProxy | BlankPage,
   strokes: readonly Stroke[],
   outline: readonly Point[],
   turn: Turn = 0,
 ): Promise<Blob> {
-  const whole = page.getViewport({ scale: 1 })
+  const blank = !('getViewport' in page)
+  const whole = blank ? page : page.getViewport({ scale: 1 })
   const [x0, y0, x1, y1] = boundsOf(outline)
   const scale = snipScale((x1 - x0) * whole.width, (y1 - y0) * whole.height)
   // The whole page's size at that scale, and where the piece starts on it.
@@ -144,10 +151,13 @@ export async function snipImage(
   if (!context) throw new Error('This browser gave no canvas to draw on.')
   context.fillStyle = '#ffffff'
   context.fillRect(0, 0, width, height)
-  await page.render({
-    canvasContext: context,
-    viewport: page.getViewport({ scale, offsetX: -left, offsetY: -top }),
-  }).promise
+  // A blank page is the white already there.
+  if (!blank) {
+    await page.render({
+      canvasContext: context,
+      viewport: page.getViewport({ scale, offsetX: -left, offsetY: -top }),
+    }).promise
+  }
 
   // The ink, in the page's own coordinates: highlighter first, as the viewer has it.
   context.setTransform(1, 0, 0, 1, -left, -top)

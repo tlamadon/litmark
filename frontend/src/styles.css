@@ -2664,6 +2664,8 @@ button.tag:hover {
   z-index: 1;
   justify-self: end;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.4rem;
   padding: 0.3rem;
@@ -2698,6 +2700,15 @@ button.tag:hover {
 .pdf-overview-bar button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* A page taken out of the paper: still here, to be brought back. */
+.pdf-thumb.hidden .pdf-thumb-page {
+  opacity: 0.35;
+}
+
+.pdf-thumb.hidden .pdf-thumb-number {
+  text-decoration: line-through;
 }
 
 /* A page picked out to be turned. */
@@ -2743,6 +2754,27 @@ button.tag:hover {
   background: #fff;
   line-height: 0;
   flex: none;
+}
+
+/* A blank page added to write on: a page like the others, with what it is
+   called in its corner, faint. */
+.pdf-page.blank .pdf-blank-label {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.6rem;
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  line-height: 1;
+  color: #b9b3aa;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+/* A page taken out of the paper, shown because something led to it. */
+.pdf-page.out {
+  outline: 2px dashed var(--warn);
+  outline-offset: 3px;
 }
 
 /* The page as the PDF has it, laid into the room the page takes: turned, when

@@ -1215,6 +1215,34 @@ after it is by then the one most in view.
   them together, a quarter at each press. **Done**, or **Esc**, goes back to
   a press on a page going to it. The small pages are shown as they are read.
 
+### Blank pages, and pages taken out
+
+The same **Select**, in the overview of a paper's pages, does two more things
+to the pages picked out.
+
+- **＋ Blank after** adds a blank page after each, the size of that page, to
+  write on: room for a derivation beside the theorem it is of. It is a page
+  like the others to the pen, the highlighter, the eraser and the lasso.
+- **Delete** takes pages out of the paper as it is read — the cover sheet a
+  journal adds, an appendix not wanted. They are not deleted from anything:
+  they stay in the overview, faint and struck through, and picked out there
+  **Restore** brings them back. A blank page with nothing written on it is
+  the one thing taken out for good.
+- **One page needs no Select.** Without it, the same buttons — Rotate, Blank
+  after, Delete or Restore — are for the page being read, the one marked in
+  the overview. Select is for doing the same to several.
+- **A page keeps its number.** Page 7 is page 7 whatever is added before it
+  or taken out, so a citation, a note that says *p. 7* and the agent all mean
+  what they meant. A blank page has no number of its own: it is called by the
+  page it comes after and a letter — `3a`, `3b` — which is in its corner.
+- **A page taken out is still a page of the paper**: it is searched, and what
+  cites it still leads to it. Led to, it is shown, with a dashed line round
+  it, for as long as the paper is open.
+- **None of it is done to the PDF.** Both are kept beside the ink, in
+  `documents/<id>/ink.json`, as `inserted` and `hidden`, and travel with it.
+  **Download with ink** gives a copy with the blank pages in, what was written
+  on them, and the pages taken out left out.
+
 ### Copying a piece of a page
 
 Two more tools in that line take nothing to the page and something from it:

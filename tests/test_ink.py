@@ -20,7 +20,14 @@ from conftest import make_pdf, rotate_and_crop, upload, wait_for_extraction
 from litmark.errors import InvalidInput
 from litmark.extraction import extract_pdf
 from litmark.gitsync import describe_changes
-from litmark.ink import HIGHLIGHTER_OPACITY, annotated_pdf, validate_rotations, validate_strokes
+from litmark.ink import (
+    HIGHLIGHTER_OPACITY,
+    annotated_pdf,
+    page_order,
+    validate_hidden,
+    validate_rotations,
+    validate_strokes,
+)
 from litmark.references import COORDINATE_SPACE, locate_quote
 
 # The geometry fixture of tests/test_geometry.py: one word, and an asymmetric crop.
@@ -73,7 +80,14 @@ def save(client, document_id: str, strokes: list[dict], revision: str | None):
 def test_ink_is_saved_and_read_back(services, client, paper_one):
     document_id = import_paper(client, paper_one)
     empty = client.get(f"/api/documents/{document_id}/ink").json()
-    assert empty == {"document_id": document_id, "revision": None, "strokes": [], "rotations": {}}
+    assert empty == {
+        "document_id": document_id,
+        "revision": None,
+        "strokes": [],
+        "rotations": {},
+        "inserted": [],
+        "hidden": [],
+    }
 
     marker = stroke("2", tool="highlighter", color="#FFD60A", width=0.022, page=2)
     saved = save(client, document_id, [stroke(), marker], None)
@@ -617,3 +631,126 @@ def test_the_exported_copy_has_the_page_turned_and_its_ink_turned_with_it(paper_
     assert [list(a.get_object()["/Rect"]) for a in page["/Annots"]] == [
         list(a.get_object()["/Rect"]) for a in flat["/Annots"]
     ]
+
+
+# ------------------------------------------------- blank pages, hidden pages
+
+SHEET = "pg-00000001"
+OTHER = "pg-00000002"
+
+
+def test_blank_pages_and_hidden_pages_are_kept_with_the_ink(services, client, paper_one):
+    document_id = import_paper(client, paper_one)
+    on_blank = {**stroke("5"), "sheet": SHEET}
+    saved = client.put(
+        f"/api/documents/{document_id}/ink",
+        json={
+            "strokes": [stroke(), on_blank],
+            "inserted": [{"id": OTHER, "after": 2}, {"id": SHEET, "after": 1}],
+            "hidden": [OTHER, 2],
+            "expected_revision": None,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    read = client.get(f"/api/documents/{document_id}/ink").json()
+    # By the page each comes after; the hidden pages of the PDF, then the blank ones.
+    assert read["inserted"] == [{"id": SHEET, "after": 1}, {"id": OTHER, "after": 2}]
+    assert read["hidden"] == [2, OTHER]
+    assert read["strokes"][1]["sheet"] == SHEET
+    assert "sheet" not in read["strokes"][0]
+
+    stored = json.loads(services.workspace.resolve_inside(services.ink.path(document_id)).read_text())
+    assert stored["inserted"] == read["inserted"]
+    assert stored["hidden"] == read["hidden"]
+
+    # A window that knows of neither sends its strokes, and both stay.
+    again = client.put(
+        f"/api/documents/{document_id}/ink",
+        json={"strokes": [stroke(), on_blank], "expected_revision": saved.json()["revision"]},
+    )
+    assert again.status_code == 200, again.text
+    kept = client.get(f"/api/documents/{document_id}/ink").json()
+    assert kept["inserted"] == read["inserted"] and kept["hidden"] == read["hidden"]
+
+
+def test_a_paper_with_no_blank_or_hidden_pages_has_the_file_it_had(services, client, paper_one):
+    document_id = import_paper(client, paper_one)
+    save(client, document_id, [stroke()], None)
+    stored = json.loads(services.workspace.resolve_inside(services.ink.path(document_id)).read_text())
+    assert set(stored) == {"version", "coordinate_space", "document_sha256", "strokes"}
+
+
+def test_a_stroke_on_a_blank_page_the_paper_does_not_have_is_refused(client, paper_one):
+    document_id = import_paper(client, paper_one)
+    refused = client.put(
+        f"/api/documents/{document_id}/ink",
+        json={"strokes": [{**stroke(), "sheet": SHEET}], "inserted": [], "expected_revision": None},
+    )
+    assert refused.status_code == 422, refused.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"inserted": [{"id": "nope", "after": 1}]},
+        {"inserted": [{"id": SHEET, "after": -1}]},
+        {"inserted": [{"id": SHEET, "after": 99}]},
+        {"inserted": [{"id": SHEET, "after": 1}, {"id": SHEET, "after": 2}]},
+        {"hidden": [0]},
+        {"hidden": [99]},
+        {"hidden": ["page two"]},
+    ],
+)
+def test_what_is_not_a_blank_page_or_a_page_to_hide_is_refused(client, paper_one, body):
+    document_id = import_paper(client, paper_one)
+    refused = client.put(
+        f"/api/documents/{document_id}/ink",
+        json={"strokes": [], "expected_revision": None, **body},
+    )
+    assert refused.status_code in (400, 422), refused.text
+
+
+def test_hiding_a_blank_page_that_is_gone_is_let_go_of_not_refused():
+    assert validate_hidden([2, OTHER, 1], page_count=3, sheets={SHEET}) == [1, 2]
+    assert validate_hidden([SHEET, 3], page_count=3, sheets={SHEET}) == [3, SHEET]
+
+
+def test_the_pages_are_read_with_the_blank_ones_in_and_the_hidden_ones_out():
+    inserted = [{"id": SHEET, "after": 0}, {"id": OTHER, "after": 2}]
+    assert page_order(3, inserted, []) == [SHEET, 1, 2, OTHER, 3]
+    assert page_order(3, inserted, [2, SHEET]) == [1, OTHER, 3]
+    assert page_order(2, [], []) == [1, 2]
+
+
+def test_the_exported_copy_has_the_blank_pages_in_and_the_hidden_pages_out(paper_one):
+    from pypdf import PdfReader
+
+    before = PdfReader(io.BytesIO(paper_one))
+    assert len(before.pages) == 2
+    words = [page.extract_text() for page in before.pages]
+
+    on_blank = {**stroke("5"), "sheet": SHEET}
+    copy = annotated_pdf(
+        paper_one,
+        [stroke(), on_blank],
+        inserted=[{"id": SHEET, "after": 1}, {"id": OTHER, "after": 1}],
+        hidden=[OTHER],
+    )
+    pages = PdfReader(io.BytesIO(copy)).pages
+    # Page 1, the blank page written on, page 2: the other blank page is out.
+    assert len(pages) == 3
+    assert pages[0].extract_text() == words[0]
+    assert pages[1].extract_text().strip() == ""
+    assert pages[2].extract_text() == words[1]
+    # The blank page is the size of the page it comes after, and has its stroke.
+    assert [float(v) for v in pages[1].mediabox] == [float(v) for v in before.pages[0].mediabox]
+    assert len(pages[0]["/Annots"]) == 1
+    assert len(pages[1]["/Annots"]) == 1
+    assert "/Annots" not in pages[2]
+
+    # A page of the PDF hidden is out of the copy, and what was drawn on it with it.
+    without = PdfReader(io.BytesIO(annotated_pdf(paper_one, [stroke()], hidden=[1]))).pages
+    assert len(without) == 1
+    assert without[0].extract_text() == words[1]
+    # Every page hidden: one is left, a file with no pages being no file.
+    assert len(PdfReader(io.BytesIO(annotated_pdf(paper_one, [], hidden=[1, 2]))).pages) == 1

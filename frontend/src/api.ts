@@ -679,6 +679,10 @@ export const api = {
       strokes: Stroke[]
       /** The pages turned on their sides: quarters clockwise, by page number. */
       rotations?: Record<string, number>
+      /** The blank pages added to the paper: each its id, and the page it comes after. */
+      inserted?: { id: string; after: number }[]
+      /** The pages out of the way: pages of the PDF by number, blank ones by id. */
+      hidden?: (number | string)[]
     }>(`/documents/${encodeURIComponent(id)}/ink`),
   /**
    * Save every stroke on a paper, if the ink is still at the revision read.
@@ -687,13 +691,27 @@ export const api = {
   saveInk: (
     id: string,
     strokes: Stroke[],
-    rotations: Readonly<Record<number, number>>,
+    pages: {
+      turns: Readonly<Record<number, number>>
+      inserted: readonly { id: string; after: number }[]
+      hidden: readonly (number | string)[]
+    },
     expected_revision: string | null,
     keepalive = false,
   ) =>
     request<{ document_id: string; revision: string }>(
       `/documents/${encodeURIComponent(id)}/ink`,
-      { method: 'PUT', body: JSON.stringify({ strokes, rotations, expected_revision }), keepalive },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          strokes,
+          rotations: pages.turns,
+          inserted: pages.inserted,
+          hidden: pages.hidden,
+          expected_revision,
+        }),
+        keepalive,
+      },
     ),
   /** A copy of the paper with its ink on it, as a file to save. */
   annotatedPdfUrl: (id: string) =>

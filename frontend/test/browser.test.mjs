@@ -1406,8 +1406,8 @@ describeOrSkip('the application in Firefox', () => {
     // Picking pages out: a press on a page no longer goes to it.
     await click(client, '[data-action="overview-select"]')
     assert.ok(await script(client, `return document.querySelector('[data-action="overview-turn"]').disabled`))
-    await click(client, '.pdf-overview .pdf-thumb[data-page="1"]')
-    await click(client, '.pdf-overview .pdf-thumb[data-page="2"]')
+    await click(client, '.pdf-overview .pdf-thumb:not(.blank)[data-page="1"]')
+    await click(client, '.pdf-overview .pdf-thumb:not(.blank)[data-page="2"]')
     assert.ok(await script(client, `return !!document.querySelector('.pdf-overview')`), 'a press on a page left the overview')
     assert.equal(await script(client, `return document.querySelectorAll('.pdf-overview .pdf-thumb.picked').length`), 2)
 
@@ -1439,8 +1439,8 @@ describeOrSkip('the application in Firefox', () => {
     // Three more quarters, and the paper is as the test found it.
     await click(client, '[data-action="overview"]')
     await click(client, '[data-action="overview-select"]')
-    await click(client, '.pdf-overview .pdf-thumb[data-page="1"]')
-    await click(client, '.pdf-overview .pdf-thumb[data-page="2"]')
+    await click(client, '.pdf-overview .pdf-thumb:not(.blank)[data-page="1"]')
+    await click(client, '.pdf-overview .pdf-thumb:not(.blank)[data-page="2"]')
     for (const turn of [180, 270, 0]) {
       await click(client, '[data-action="overview-turn"]')
       await waitFor(
@@ -1452,6 +1452,139 @@ describeOrSkip('the application in Firefox', () => {
     await click(client, '[data-action="overview-done"]')
     await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+  })
+
+  test('ink: a blank page is added to write on, and a page is taken out and brought back', async (t) => {
+    await showPaper()
+    const pages = await script(client, `return document.querySelectorAll('.pdf-scroll .pdf-page:not(.blank)').length`)
+    if (pages < 2) {
+      t.skip('the paper has one page')
+      return
+    }
+    await waitFor(client, `!document.querySelector('[data-action="ink"]').disabled`, {
+      label: 'the ink on the paper to be read',
+    })
+    /** What the server holds for the paper. */
+    const kept = `(() => {
+      const href = document.querySelector('[data-action="download-pdf"]').getAttribute('href')
+      const request = new XMLHttpRequest()
+      request.open('GET', href.split('/pdf?')[0] + '/ink', false)
+      request.setRequestHeader('x-litmark-token', document.querySelector('meta[name="litmark-token"]').content)
+      request.send()
+      return request.status === 200 ? JSON.parse(request.responseText) : null
+    })()`
+    /** The pages of the paper as it is read, in order: each by what it is called. */
+    const read = `(() => [...document.querySelectorAll('.pdf-scroll .pdf-page')].map((node) => node.dataset.label ?? node.dataset.page))()`
+    /** The small pages, in order, and which are taken out. */
+    const small = `(() => [...document.querySelectorAll('.pdf-overview .pdf-thumb')].map((node) => node.dataset.leaf + (node.classList.contains('hidden') ? '-' : '')))()`
+    const numbers = Array.from({ length: pages }, (_unused, index) => String(index + 1))
+    assert.deepEqual(await script(client, `return ${read}`), numbers, 'the paper was not as its PDF before the test began')
+    const escape = `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`
+
+    // A blank page after page 1: it is called 1a, and the pages keep their numbers.
+    await click(client, '[data-action="overview"]')
+    await waitFor(client, `!!document.querySelector('.pdf-overview .pdf-thumb')`, { label: 'the overview' })
+    await click(client, '[data-action="overview-select"]')
+    await click(client, '.pdf-overview .pdf-thumb:not(.blank)[data-page="1"]')
+    await click(client, '[data-action="overview-blank"]')
+    await waitFor(client, `${small}.join() === ${JSON.stringify(['1', '1a', ...numbers.slice(1)].join())}`, {
+      label: 'the blank page among the small pages',
+    })
+    await script(client, escape)
+    await script(client, escape)
+    await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+    assert.deepEqual(await script(client, `return ${read}`), ['1', '1a', ...numbers.slice(1)])
+    const sheet = await script(client, `return document.querySelector('.pdf-scroll .pdf-page.blank').dataset.sheet`)
+    // The size of the page it comes after.
+    const sizes = await script(
+      client,
+      `return ['.pdf-page[data-page="1"]', '.pdf-page.blank'].map((sel) => { const b = document.querySelector('.pdf-scroll ' + sel).getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)] })`,
+    )
+    assert.deepEqual(sizes[1], sizes[0], 'the blank page is not the size of the page before it')
+
+    // It is written on like any page, and what is written names it.
+    await takeUpThePen()
+    await script(
+      client,
+      `const layer = document.querySelector('.pdf-scroll .pdf-page.blank .pdf-ink')
+       layer.scrollIntoView({ block: 'center' })
+       const box = layer.getBoundingClientRect()
+       const fire = (name, [x, y], buttons) => layer.dispatchEvent(new PointerEvent(name, {
+         bubbles: true, cancelable: true, view: window, pointerId: 5, pointerType: 'mouse', isPrimary: true,
+         button: name === 'pointermove' ? -1 : 0, buttons,
+         clientX: box.left + x * box.width, clientY: box.top + y * box.height,
+       }))
+       fire('pointerdown', [0.2, 0.2], 1); fire('pointermove', [0.4, 0.25], 1); fire('pointermove', [0.6, 0.2], 1); fire('pointerup', [0.6, 0.2], 0)`,
+    )
+    await waitFor(client, `!!document.querySelector('.pdf-scroll .pdf-page.blank .pdf-ink path[data-stroke]')`, {
+      timeoutMs: 5000,
+      label: 'the stroke on the blank page',
+    })
+    const saved = await waitFor(
+      client,
+      `(() => { const ink = ${kept}; return ink && ink.strokes.some((s) => s.sheet === ${JSON.stringify(sheet)}) ? ink : null })()`,
+      { timeoutMs: 10000, label: 'the blank page and its stroke to be saved' },
+    )
+    assert.deepEqual(saved.inserted, [{ id: sheet, after: 1 }])
+    await script(client, escape)
+
+    // Page 2 taken out: not among the pages read, still among the small ones, faint.
+    await click(client, '[data-action="overview"]')
+    await click(client, '[data-action="overview-select"]')
+    await click(client, '.pdf-overview .pdf-thumb:not(.blank)[data-page="2"]')
+    await click(client, '[data-action="overview-delete"]')
+    await waitFor(client, `${small}.includes('2-')`, { label: 'page 2 to be taken out' })
+    assert.deepEqual(await script(client, `return ${read}`), ['1', '1a', ...numbers.slice(2)])
+    await waitFor(client, `(() => { const ink = ${kept}; return !!ink && ink.hidden.join() === '2' })()`, {
+      timeoutMs: 10000,
+      label: 'the page taken out to be saved',
+    })
+    // Picked out alone, a page taken out is offered to be brought back.
+    await click(client, '[data-action="overview-restore"]')
+    await waitFor(client, `!${small}.includes('2-')`, { label: 'page 2 to be brought back' })
+    assert.deepEqual(await script(client, `return ${read}`), ['1', '1a', ...numbers.slice(1)])
+
+    // One page needs no picking out: without Select the buttons are for the page being read.
+    await click(client, '[data-action="overview-done"]')
+    const reading = await script(client, `return document.querySelector('.pdf-overview .pdf-thumb.current').dataset.leaf`)
+    assert.match(reading, /^[0-9]+$/, 'the page being read is not marked among the small pages')
+    assert.equal(await script(client, `return document.querySelector('.pdf-overview-bar .count').textContent`), 'Page ' + reading)
+    await click(client, '[data-action="overview-delete"]')
+    await waitFor(client, `${small}.includes(${JSON.stringify(reading + '-')})`, { label: 'the page being read to be taken out' })
+    await click(client, '[data-action="overview-restore"]')
+    await waitFor(client, `!${small}.includes(${JSON.stringify(reading + '-')})`, { label: 'the page being read to be brought back' })
+    // The new one comes next to the page, before any already after it.
+    const blanks = `document.querySelectorAll('.pdf-overview .pdf-thumb.blank').length`
+    await click(client, '[data-action="overview-blank"]')
+    await waitFor(client, `${blanks} === 2`, { label: 'a blank page after the page being read' })
+    const turnOfReading = `document.querySelector('.pdf-overview .pdf-thumb[data-leaf="' + ${JSON.stringify(reading)} + '"]').dataset.turn`
+    await click(client, '[data-action="overview-turn"]')
+    await waitFor(client, `${turnOfReading} === '90'`, { label: 'the page being read to be turned' })
+    for (let quarter = 0; quarter < 3; quarter += 1) await click(client, '[data-action="overview-turn"]')
+    await waitFor(client, `${turnOfReading} === '0'`, { label: 'the page being read to be upright again' })
+    // The empty blank page, picked out and taken out, is gone for good.
+    await click(client, '[data-action="overview-select"]')
+    await click(client, `.pdf-overview .pdf-thumb.blank[data-leaf="${reading}a"]`)
+    await click(client, '[data-action="overview-delete"]')
+    await waitFor(client, `${blanks} === 1 && !${small}.join().includes('-')`, {
+      label: 'the empty blank page to be gone',
+    })
+
+    // The blank page, written on, is taken out the same way: kept, to be brought back.
+    await click(client, '.pdf-overview .pdf-thumb.blank')
+    await click(client, '[data-action="overview-delete"]')
+    await waitFor(client, `${small}.includes('1a-')`, { label: 'the blank page to be taken out' })
+    assert.deepEqual(await script(client, `return ${read}`), numbers)
+    await script(client, escape)
+    await script(client, escape)
+    await waitFor(client, `!document.querySelector('.pdf-overview')`, { label: 'the overview to be put away' })
+    const left = await waitFor(
+      client,
+      `(() => { const ink = ${kept}; return ink && ink.hidden.join() === ${JSON.stringify(sheet)} ? ink : null })()`,
+      { timeoutMs: 10000, label: 'the blank page taken out to be saved' },
+    )
+    assert.deepEqual(left.hidden, [sheet])
+    assert.ok(left.strokes.some((item) => item.sheet === sheet), 'what was written on the blank page went with it')
   })
 
   test('ink: drawing selects no text and offers nothing for it; with the pen away, text is selected through the ink', async () => {
