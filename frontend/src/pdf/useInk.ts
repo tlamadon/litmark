@@ -8,6 +8,11 @@
  * server refuses it, and what was done here is done again on what the other
  * window saved (`rebase` in `ink.ts`), then saved. The same happens when the
  * server says the ink has moved while nothing here was waiting.
+ *
+ * What else is done to the pages by hand — turned on their sides, blank ones
+ * added, some put out of the way (`pages.ts`) — is kept with the ink and saved
+ * with it, the same way: what was done to a page here stays done over what
+ * another window saved, and every other page is as they have it.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
@@ -25,6 +30,15 @@ import {
   type InkHistory,
   type Stroke,
 } from './ink'
+import {
+  leafOfStroke,
+  NO_LAYOUT,
+  readLayout,
+  rebaseLayout,
+  sameLayout,
+  type Layout,
+} from './pages'
+import type { Turns } from './turn'
 
 /** After the last change, so that a word written in one go is one save. */
 const SAVE_DELAY_MS = 800
@@ -43,6 +57,10 @@ export interface InkNews {
 
 export interface InkState {
   strokes: Stroke[]
+  /** The pages turned on their sides. */
+  turns: Turns
+  /** That, the blank pages added, and the pages out of the way. */
+  layout: Layout
   /** `unavailable`: the ink could not be read, so none is shown and none is saved over it. */
   status: 'loading' | 'ready' | 'unavailable'
   /** Why, when it is unavailable. */
@@ -55,6 +73,8 @@ export interface InkState {
   erase: (ids: string[]) => void
   undo: () => void
   redo: () => void
+  /** Do something to the pages: given how they are, how they are to be. */
+  arrange: (change: (layout: Layout) => Layout) => void
   /** Whether there are strokes here that the server does not have yet. */
   waiting: () => boolean
   /** Save what is waiting, now. Resolves once the server has it, or has refused. */
@@ -67,6 +87,8 @@ class Session {
   saved: Stroke[] = []
   revision: string | null = null
   local: Stroke[] = []
+  savedLayout: Layout = NO_LAYOUT
+  layout: Layout = NO_LAYOUT
   history: InkHistory = NO_HISTORY
   ready = false
   closed = false
@@ -79,7 +101,10 @@ class Session {
   ) {}
 
   get dirty(): boolean {
-    return this.ready && !sameStrokes(this.local, this.saved)
+    return (
+      this.ready &&
+      (!sameStrokes(this.local, this.saved) || !sameLayout(this.layout, this.savedLayout))
+    )
   }
 
   change(change: InkChange, history: InkHistory): void {
@@ -103,8 +128,16 @@ class Session {
   }
 
   /** Take in what another window saved, keeping what was done here since. */
-  private adopt(theirs: Stroke[], revision: string | null): void {
-    this.local = rebase(this.saved, this.local, theirs)
+  private adopt(theirs: Stroke[], theirLayout: Layout, revision: string | null): void {
+    this.layout = rebaseLayout(this.savedLayout, this.layout, theirLayout)
+    this.savedLayout = theirLayout
+    // What was drawn here on a blank page the other window took out has
+    // nowhere to be: it goes with the page.
+    const sheets = new Set(this.layout.inserted.map((sheet) => sheet.id))
+    this.local = rebase(this.saved, this.local, theirs).filter((stroke) => {
+      const leaf = leafOfStroke(stroke)
+      return typeof leaf === 'number' || sheets.has(leaf)
+    })
     this.saved = theirs
     this.revision = revision
     this.show(this, false)
@@ -120,7 +153,7 @@ class Session {
     try {
       const theirs = await api.ink(this.documentId)
       if (this.closed || theirs.revision === this.revision) return
-      this.adopt(theirs.strokes, theirs.revision)
+      this.adopt(theirs.strokes, readLayout(theirs), theirs.revision)
       if (this.dirty) this.schedule(SAVE_DELAY_MS)
     } catch {
       /* The next save, or the next news, reads it again. */
@@ -136,6 +169,7 @@ class Session {
     }
     if (!this.dirty) return Promise.resolve()
     const sending = this.local
+    const arranged = this.layout
     const small = JSON.stringify(sending).length < KEEPALIVE_LIMIT
     let refused = false
     this.saving = (async () => {
@@ -143,10 +177,12 @@ class Session {
         const { revision } = await api.saveInk(
           this.documentId,
           sending,
+          arranged,
           this.revision,
           leaving && small,
         )
         this.saved = sending
+        this.savedLayout = arranged
         this.revision = revision
         this.show(this, false)
       } catch (error) {
@@ -154,7 +190,7 @@ class Session {
         // Another window saved first. Put what was done here on what it saved.
         refused = true
         const theirs = await api.ink(this.documentId)
-        this.adopt(theirs.strokes, theirs.revision)
+        this.adopt(theirs.strokes, readLayout(theirs), theirs.revision)
       }
     })()
       .catch(() => {
@@ -185,6 +221,7 @@ class Session {
 
 export function useInk(documentId: string, news: InkNews | null): InkState {
   const [strokes, setStrokes] = useState<Stroke[]>([])
+  const [layout, setLayout] = useState<Layout>(NO_LAYOUT)
   const [history, setHistory] = useState<InkHistory>(NO_HISTORY)
   const [status, setStatus] = useState<InkState['status']>('loading')
   const [problem, setProblem] = useState<string | null>(null)
@@ -195,11 +232,13 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
     const current = new Session(documentId, (from, failed) => {
       if (session.current !== from) return
       setStrokes(from.local)
+      setLayout(from.layout)
       setHistory(from.history)
       setUnsaved(failed)
     })
     session.current = current
     setStrokes([])
+    setLayout(NO_LAYOUT)
     setHistory(NO_HISTORY)
     setStatus('loading')
     setProblem(null)
@@ -210,9 +249,12 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
         if (current.closed) return
         current.saved = ink.strokes
         current.local = ink.strokes
+        current.savedLayout = readLayout(ink)
+        current.layout = current.savedLayout
         current.revision = ink.revision
         current.ready = true
         setStrokes(ink.strokes)
+        setLayout(current.layout)
         setStatus('ready')
       },
       (error: unknown) => {
@@ -261,8 +303,20 @@ export function useInk(documentId: string, news: InkNews | null): InkState {
     current.changed()
   }, [])
 
+  const arrange = useCallback((change: (layout: Layout) => Layout): void => {
+    const current = session.current
+    if (!current?.ready) return
+    const next = change(current.layout)
+    if (sameLayout(next, current.layout)) return
+    current.layout = next
+    current.changed()
+  }, [])
+
   return {
     strokes,
+    turns: layout.turns,
+    layout,
+    arrange,
     status,
     problem,
     unsaved,

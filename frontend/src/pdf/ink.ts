@@ -37,6 +37,11 @@ interface OnPage {
   id: string
   /** The page it is on, from 1. */
   page: number
+  /**
+   * The blank page it is on, where it is on one (`pages.ts`): its id. `page`
+   * is then the page the blank one comes after, and says nothing more.
+   */
+  sheet?: string
   /** `#rrggbb`. */
   color: string
 }

@@ -30,7 +30,8 @@ that can search the project and edit its files.
   highlight in the paper leads back to the sentence that cites it.
 - **A pen for the margins.** [Draw on a paper's pages](#drawing-on-a-paper)
   with a pen and a highlighter — a stylus on a tablet, a mouse at a desk — and
-  download a copy with the ink on it.
+  download a copy with the ink on it. Mark a piece of a page off with a
+  rectangle or a lasso and [copy it as a picture](#copying-a-piece-of-a-page).
 - **An agent that reads the papers.** Ask a question and it searches, reads the
   pages it needs, quotes them, and edits your notes — every step shown, every
   edit listed with an undo. With your leave it also
@@ -1188,6 +1189,80 @@ every machine the project syncs to.
   with the strokes on it. They are annotations, so Preview, Acrobat and the
   like show them and can still move or delete them. The PDF in the project is
   never written to: references are pinned to its hash.
+
+### Turning a page on its side
+
+A table set across the page, or a figure that reads from the margin, is read
+with the head on one side. **⟳**, in the line of tools, turns the page most in
+view a quarter clockwise; press again for the next quarter, and a fourth time
+has it upright. A second press is for the same page, even where the page
+after it is by then the one most in view.
+
+- **The page turns whole**: its ink, the passages cited on it, what a search
+  found, its links. The pen draws where it is put on the page as it is shown,
+  and text is selected and marked along its lines.
+- **On its side a page is drawn as wide as the others**, and so smaller: it
+  stays in the column, and can be zoomed like any page.
+- **It is how the page is read, not a change to it.** The turn is kept beside
+  the ink, in `documents/<id>/ink.json`, as `"rotations": {"7": 90}`, and
+  travels with it; strokes and references stay in the coordinates of the page
+  as the PDF has it, so nothing kept about a page is moved by turning it.
+  **Download with ink** gives a copy with those pages turned; the PDF in the
+  project is not written to.
+- **Several at once, from the overview.** A paper with many tables set
+  across the page is put right before it is read: open the overview of its
+  pages, press **Select**, press the pages — or **All** — and **⟳ Rotate** turns
+  them together, a quarter at each press. **Done**, or **Esc**, goes back to
+  a press on a page going to it. The small pages are shown as they are read.
+
+### Blank pages, and pages taken out
+
+The same **Select**, in the overview of a paper's pages, does two more things
+to the pages picked out.
+
+- **＋ Blank after** adds a blank page after each, the size of that page, to
+  write on: room for a derivation beside the theorem it is of. It is a page
+  like the others to the pen, the highlighter, the eraser and the lasso.
+- **Delete** takes pages out of the paper as it is read — the cover sheet a
+  journal adds, an appendix not wanted. They are not deleted from anything:
+  they stay in the overview, faint and struck through, and picked out there
+  **Restore** brings them back. A blank page with nothing written on it is
+  the one thing taken out for good.
+- **One page needs no Select.** Without it, the same buttons — Rotate, Blank
+  after, Delete or Restore — are for the page being read, the one marked in
+  the overview. Select is for doing the same to several.
+- **A page keeps its number.** Page 7 is page 7 whatever is added before it
+  or taken out, so a citation, a note that says *p. 7* and the agent all mean
+  what they meant. A blank page has no number of its own: it is called by the
+  page it comes after and a letter — `3a`, `3b` — which is in its corner.
+- **A page taken out is still a page of the paper**: it is searched, and what
+  cites it still leads to it. Led to, it is shown, with a dashed line round
+  it, for as long as the paper is open.
+- **None of it is done to the PDF.** Both are kept beside the ink, in
+  `documents/<id>/ink.json`, as `inserted` and `hidden`, and travel with it.
+  **Download with ink** gives a copy with the blank pages in, what was written
+  on them, and the pages taken out left out.
+
+### Copying a piece of a page
+
+Two more tools in that line take nothing to the page and something from it:
+the **rectangle** and the **lasso** mark a piece of a page off — a figure, a
+table, an equation with what you wrote beside it — to be pasted somewhere
+else as a picture. Drag the rectangle from corner to corner, or draw the lasso
+round what you want; the piece stays marked, with **Copy** and **Save** under
+its corner, until another is marked off, a drawing tool is taken up, or
+**Esc**.
+
+- **The picture is the page and its ink**, drawn again for the piece and
+  sharper than the screen, so a line of an equation pasted into a note is
+  still read. Outside a lasso's line it is white.
+- **Copy** puts it on the clipboard as a PNG; **Save** downloads it.
+- **A browser lends its clipboard only to a page served over HTTPS or from
+  `localhost`.** Reached at a bare `http://` address on another machine,
+  Litmark shows the picture by itself instead, to be saved, and says why.
+  A TLS proxy in front (`tailscale serve` will do) makes **Copy** copy.
+
+Nothing of this is kept: a piece marked off is not ink, and is not saved.
 
 Ink is saved a moment after each stroke, in `documents/<id>/ink.json`, as
 fractions of the page — the coordinates a citation's highlight is kept in. It
