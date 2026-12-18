@@ -1171,6 +1171,43 @@ describeOrSkip('the application in Firefox', () => {
     return true
   }
 
+  test('ink: a tap with two fingers, or E, takes the eraser up and puts it down for what was drawn with', async () => {
+    await showPaper()
+    await takeUpThePen()
+    const tool = `document.querySelector('.ink-bar .tool.active')?.dataset.tool`
+    await click(client, '.ink-bar [data-tool="highlighter"]')
+    /** Fingers on the paper: each put down at a place, and all lifted, or dragged first. */
+    const fingers = (ids, drag = 0) => `(() => {
+      const root = document.querySelector('.pdf-scroll')
+      const box = root.getBoundingClientRect()
+      const fire = (name, id, dy) => root.dispatchEvent(new PointerEvent(name, {
+        bubbles: true, cancelable: true, view: window, pointerId: id, pointerType: 'touch',
+        isPrimary: id === ${ids[0]}, clientX: box.left + 80 + 60 * (id - ${ids[0]}), clientY: box.top + 120 + dy,
+      }))
+      for (const id of ${JSON.stringify(ids)}) fire('pointerdown', id, 0)
+      if (${drag}) for (const id of ${JSON.stringify(ids)}) fire('pointermove', id, ${drag})
+      for (const id of ${JSON.stringify(ids)}) fire('pointerup', id, ${drag})
+    })()`
+    await script(client, fingers([31, 32]))
+    await waitFor(client, `${tool} === 'eraser'`, { label: 'the eraser to be taken up by two fingers' })
+    await script(client, fingers([33, 34]))
+    await waitFor(client, `${tool} === 'highlighter'`, { label: 'the highlighter to be gone back to' })
+    // One finger, three, and two that move are not it.
+    await script(client, fingers([35]))
+    await script(client, fingers([36, 37, 38]))
+    await script(client, fingers([39, 40], 60))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(await script(client, `return ${tool}`), 'highlighter')
+    // The key does the same; typed into a box it is a letter.
+    const key = `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true }))`
+    await script(client, key)
+    await waitFor(client, `${tool} === 'eraser'`, { label: 'the eraser to be taken up by the key' })
+    await script(client, key)
+    await waitFor(client, `${tool} === 'highlighter'`, { label: 'the highlighter to be gone back to by the key' })
+    await click(client, '.ink-bar [data-tool="pen"]')
+    await script(client, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  })
+
   test('ink: drawing selects no text and offers nothing for it; with the pen away, text is selected through the ink', async () => {
     await showPaper()
     const seen = `(() => ({

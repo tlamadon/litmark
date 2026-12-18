@@ -1181,6 +1181,11 @@ every machine the project syncs to.
 - **The eraser takes whole strokes.** Rub across one and it is gone. **Undo**
   (Cmd/Ctrl-Z) takes back the last stroke or rubbing-out, **redo**
   (Shift-Cmd/Ctrl-Z) does it again.
+- **The eraser without reaching for it.** A tap on the paper with two
+  fingers of the other hand takes the eraser up, and another puts it down
+  for what was drawn with before; **E** does the same from a keyboard. (A
+  tap on the side of an Apple Pencil cannot: a browser does not pass it on
+  to a page.)
 - **Put the pen away** — the pencil again, or **Esc** — to select text and
   click highlights as before. The ink stays where it is, as a picture you
   select through.
